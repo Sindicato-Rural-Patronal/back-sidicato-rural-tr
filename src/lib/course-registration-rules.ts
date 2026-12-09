@@ -6,6 +6,7 @@ import {
     CourseFullError,
 } from '../errors/business-rule.js';
 import { todayInBrazil } from './quote-products.js';
+import { wallDay } from './brasilia-time.js';
 
 export class CourseEndedError extends BusinessRuleError {
     constructor() {
@@ -19,7 +20,7 @@ export class CourseEndedError extends BusinessRuleError {
  * rotulada em UTC (…Z), então a parte da data do ISO já é o dia em Brasília.
  */
 export function courseDay(date: Date): string {
-    return date.toISOString().slice(0, 10);
+    return wallDay(date);
 }
 
 /** Hoje em Brasília, "AAAA-MM-DD". */

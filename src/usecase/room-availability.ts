@@ -25,13 +25,8 @@ export const OCCUPANT_KIND_LABEL: Record<RoomOccupantKind, string> = {
     MEETING: 'Reunião',
 };
 
-// Brasília é UTC-3 fixo (sem horário de verão desde 2019).
-const BRASILIA_OFFSET_MS = 3 * 60 * 60 * 1000;
-
-/** "Agora" no mesmo formato dos horários gravados (relógio de Brasília com Z). */
-export function nowWallClock(now: Date = new Date()): Date {
-    return new Date(now.getTime() - BRASILIA_OFFSET_MS);
-}
+/** "Agora" no mesmo formato dos horários gravados (relógio de Brasília com Z, decisão 004). */
+export { nowWallClock } from '../lib/brasilia-time.js';
 
 /** Sobreposição estrita: encostar (um termina quando o outro começa) é permitido. */
 export function overlaps(a: TimeSlot, b: TimeSlot): boolean {
