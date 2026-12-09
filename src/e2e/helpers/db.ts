@@ -3,6 +3,7 @@ import { PrismaClient } from '../../generated/prisma/client.js';
 import { hash } from 'bcrypt';
 import { Permission } from '../../generated/prisma/enums.js';
 import type { FastifyInstance } from 'fastify';
+import { entriesFromBlock } from '../../lib/course-schedule.js';
 
 export const E2E_ADMIN_USERNAME = 'e2eadmin';
 export const E2E_ADMIN_PASSWORD = 'e2ePassword123!';
@@ -110,4 +111,27 @@ password },
 
 export function bearer(token: string): { authorization: string } {
     return { authorization: `Bearer ${token}` };
+}
+
+/**
+ * Cria um curso direto no banco **com a programação** equivalente ao bloco
+ * (decisão 008: um horário por dia na sala, a regra da conversão), como um
+ * curso criado pela tela. Os testes de conflito e de agenda leem os horários,
+ * não o bloco: curso sem horário não ocupa a sala.
+ */
+export async function createCourseWithSessions(
+    prisma: PrismaClient,
+    data: Parameters<PrismaClient['course']['create']>[0]['data'] & {
+        roomId: string;
+        startTime: Date;
+        endTime: Date;
+    },
+) {
+    const course = await prisma.course.create({ data });
+    const sessions = entriesFromBlock(data.startTime, data.endTime, data.roomId);
+    if (sessions.length) {
+        await prisma.courseSession.createMany({ data: sessions.map(s => ({ courseId: course.id,
+            ...s })) });
+    }
+    return course;
 }

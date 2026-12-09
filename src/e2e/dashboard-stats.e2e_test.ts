@@ -11,7 +11,14 @@ import type { FastifyInstance } from 'fastify';
 import { hash } from 'bcrypt';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { createTestApp } from './helpers/create-test-app.js';
-import { createTestPrisma, cleanDatabase, seedSuperAdmin, loginAndGetToken, bearer } from './helpers/db.js';
+import {
+    createTestPrisma,
+    cleanDatabase,
+    seedSuperAdmin,
+    loginAndGetToken,
+    bearer,
+    createCourseWithSessions,
+} from './helpers/db.js';
 
 let app: FastifyInstance;
 let prisma: PrismaClient;
@@ -143,16 +150,15 @@ maxCapacity: 12 },
         endDays: number,
         extra: Record<string, unknown> = {},
     ) =>
-        prisma.course.create({
-            data: {
-                name,
-                description: 'E2E',
-                status: status as never,
-                roomId,
-                startTime: at(startDays, 8),
-                endTime: at(endDays, 12),
-                ...extra,
-            },
+        // Com os horários (decisão 008): a agenda das salas lê a programação.
+        createCourseWithSessions(prisma, {
+            name,
+            description: 'E2E',
+            status: status as never,
+            roomId,
+            startTime: at(startDays, 8),
+            endTime: at(endDays, 12),
+            ...extra,
         });
 
     // Começa em 3 dias → entra em coursesStartingIn7Days.
