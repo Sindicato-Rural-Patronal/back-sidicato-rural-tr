@@ -37,13 +37,22 @@ export type RoomBookingItem = {
     seriesId: string | null;
 };
 
-/** Item da agenda das salas: curso ou reserva. */
+/**
+ * Item da agenda das salas: um horário de curso (decisão 008: um item por
+ * horário, `id` = o curso) ou uma reserva.
+ */
 export type RoomScheduleItem = {
     kind: RoomOccupantKind;
+    /** Id do curso (em COURSE) ou da reserva. */
     id: string;
+    /** Só em curso: o horário da programação; null na reserva. */
+    sessionId: string | null;
     title: string;
+    /** null = horário em local externo (só com `includeExternal`). */
     roomId: string | null;
     roomName: string | null;
+    /** Nome do local externo; null na sala e na reserva. */
+    placeName: string | null;
     startTime: Date;
     endTime: Date;
     /** Status do curso; null para reservas. */
@@ -53,7 +62,7 @@ export type RoomScheduleItem = {
     publicOnSite: boolean;
     /** Só em curso: inscrições ativas; null em evento/reunião. */
     enrolled: number | null;
-    /** Só em curso: capacidade da sala; null em evento/reunião. */
+    /** Só em curso: as vagas que valem (`courseSeats`); null em evento/reunião. */
     maxStudents: number | null;
     /** Só em curso: dia do prazo de inscrição ("AAAA-MM-DD"); null = sem prazo. */
     registrationDeadline: string | null;
@@ -118,11 +127,15 @@ export interface RoomBookingRepository {
     list(filters: RoomBookingFilters): Promise<RoomBookingItem[]>;
     /** Eventos publicados no site que ainda não acabaram em `from`, por início. */
     listPublicEvents(from: Date, limit: number): Promise<PublicEventItem[]>;
-    /** Cursos (não excluídos) e reservas que sobrepõem o período, por início. */
+    /**
+     * Horários de curso (não excluído) e reservas que sobrepõem o período, por
+     * início. Horário em local externo só com `includeExternal` e sem `roomId`.
+     */
     schedule(filters: {
         from: Date;
         to: Date;
         roomId?: string;
+        includeExternal?: boolean;
     }): Promise<RoomScheduleItem[]>;
     findById(id: string): Promise<RoomBookingItem | null>;
     /** Cursos e reservas não excluídos da sala que sobrepõem [start, end). */

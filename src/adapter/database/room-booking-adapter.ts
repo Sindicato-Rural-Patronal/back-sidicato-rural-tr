@@ -142,6 +142,24 @@ export async function lockRoom(tx: PrismaClient, roomId: string): Promise<void> 
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`room-booking:${roomId}`}))`;
 }
 
+type ScheduleSessionRow = {
+    id: string;
+    courseId: string;
+    roomId: string | null;
+    startTime: Date;
+    endTime: Date;
+    room: { name: string } | null;
+    externalPlace: { name: string } | null;
+    course: {
+        name: string;
+        status: string;
+        registrationDeadline: Date | null;
+        seats: number | null;
+        room: { maxCapacity: number } | null;
+        _count: { courseUserRegistration: number };
+    };
+};
+
 class RoomBookingAdapter implements RoomBookingRepository {
     constructor(private prisma: PrismaClient) {}
 
@@ -154,73 +172,76 @@ class RoomBookingAdapter implements RoomBookingRepository {
         return rows.map(toRoomBookingItem);
     }
 
-    async schedule({ from, to, roomId }: {
- from: Date;
-to: Date;
-roomId?: string 
-}): Promise<RoomScheduleItem[]> {
-        const where = { isDeleted: false,
-startTime: { lt: to },
-endTime: { gt: from },
-...(roomId && { roomId }) };
-        // Uma consulta só: a contagem de inscritos vem junto (sem N+1).
-        const courses: {
-            id: string;
-            name: string;
-            roomId: string | null;
-            startTime: Date;
-            endTime: Date;
-            status: string;
-            registrationDeadline: Date | null;
-            seats: number | null;
-            room: {
- name: string;
-maxCapacity: number
-} | null;
-            _count: { courseUserRegistration: number };
-        }[] = await this.prisma.course.findMany({
-            where,
+    async schedule({ from, to, roomId, includeExternal }: {
+        from: Date;
+        to: Date;
+        roomId?: string;
+        includeExternal?: boolean;
+    }): Promise<RoomScheduleItem[]> {
+        const overlap = { isDeleted: false,
+            startTime: { lt: to },
+            endTime: { gt: from } };
+        // Curso: um item por horário (decisão 008). Externo só quando pedido e
+        // sem filtro de sala. Os dados do curso vêm junto (sem N+1).
+        const place = roomId ? { roomId } : includeExternal ? {} : { roomId: { not: null } };
+        const sessions: ScheduleSessionRow[] = await this.prisma.courseSession.findMany({
+            where: { ...overlap,
+                ...place,
+                course: { isDeleted: false } },
             select: {
                 id: true,
-                name: true,
+                courseId: true,
                 roomId: true,
                 startTime: true,
                 endTime: true,
-                status: true,
-                registrationDeadline: true,
-                seats: true,
-                room: { select: { name: true,
-maxCapacity: true } },
-                _count: { select: { courseUserRegistration: { where: { isDeleted: false } } } },
+                room: { select: { name: true } },
+                externalPlace: { select: { name: true } },
+                course: {
+                    select: {
+                        name: true,
+                        status: true,
+                        registrationDeadline: true,
+                        seats: true,
+                        room: { select: { maxCapacity: true } },
+                        _count: { select: { courseUserRegistration: { where: { isDeleted: false } } } },
+                    },
+                },
             },
         });
-        const bookings: BookingRow[] = await this.prisma.roomBooking.findMany({ where,
-select: roomBookingSelect });
+        const bookings: BookingRow[] = await this.prisma.roomBooking.findMany({
+            where: { ...overlap,
+                ...(roomId && { roomId }) },
+            select: roomBookingSelect,
+        });
         const items: RoomScheduleItem[] = [
-            ...courses.map(c => ({
+            ...sessions.map(s => ({
                 kind: 'COURSE' as const,
-                id: c.id,
-                title: c.name,
-                roomId: c.roomId,
-                roomName: c.room?.name ?? null,
-                startTime: c.startTime,
-                endTime: c.endTime,
-                status: c.status,
+                id: s.courseId,
+                sessionId: s.id,
+                title: s.course.name,
+                roomId: s.roomId,
+                roomName: s.room?.name ?? null,
+                placeName: s.externalPlace?.name ?? null,
+                startTime: s.startTime,
+                endTime: s.endTime,
+                status: s.course.status,
                 seriesId: null,
                 publicOnSite: false,
-                enrolled: c._count.courseUserRegistration,
-                maxStudents: courseSeats(c),
-                registrationDeadline: c.registrationDeadline
-                    ? courseDay(c.registrationDeadline)
+                enrolled: s.course._count.courseUserRegistration,
+                maxStudents: courseSeats(s.course),
+                registrationDeadline: s.course.registrationDeadline
+                    ? courseDay(s.course.registrationDeadline)
                     : null,
-                registrationDeadlineTime: deadlineTime(c.registrationDeadline),
+                registrationDeadlineTime: deadlineTime(s.course.registrationDeadline),
             })),
             ...bookings.map(b => ({
                 kind: b.type,
                 id: b.id,
+                sessionId: null,
                 title: b.title,
                 roomId: b.roomId,
                 roomName: b.room.name,
+                placeName: null,
                 startTime: b.startTime,
                 endTime: b.endTime,
                 status: null,
