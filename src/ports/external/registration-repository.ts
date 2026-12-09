@@ -51,14 +51,14 @@ export type CourseRegistrationFilters = {
 export interface RegistrationRepository {
     create(courseId: string, userDataId: string): Promise<courseUserRegistrationModel>;
     /**
-     * Cria a inscrição de forma atômica respeitando a capacidade: conta as
-     * inscrições ativas e insere na mesma transação serializável. Retorna
-     * 'FULL' se a sala já estiver cheia (evita a corrida TOCTOU do pré-check).
+     * Cria a inscrição de forma atômica respeitando as vagas: trava as vagas do
+     * curso, lê as vagas que valem (`courseSeats`), conta as inscrições ativas e
+     * insere na mesma transação. Retorna 'FULL' se o curso já estiver lotado
+     * (evita a corrida TOCTOU do pré-check).
      */
     createWithCapacity(
         courseId: string,
         userDataId: string,
-        maxCapacity: number,
         options?: { confirmed?: boolean },
     ): Promise<courseUserRegistrationModel | 'FULL'>;
     findById(id: string): Promise<RegistrationWithUserData | null>;

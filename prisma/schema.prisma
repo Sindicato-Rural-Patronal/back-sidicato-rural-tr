@@ -197,8 +197,13 @@ model course {
   preEnrolled          Int          @default(0)
   waitlist             Int          @default(0)
 
-  room    room   @relation(fields: [roomId], references: [id])
-  roomId  String
+  /// Vagas do curso (decisão 008). null = capacidade da sala principal (room.maxCapacity), como sempre foi.
+  seats   Int?
+  /// Sala principal (decisão 008): a sala do primeiro horário em sala, derivada da programação
+  /// pela API. null = curso sem horário em sala (aí `seats` é obrigatório, CHECK course_seats_or_room).
+  /// Não ocupa a sala: quem ocupa são os horários (CourseSession).
+  room    room?   @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  roomId  String?
 
   isDeleted Boolean   @default(false)
   deletedAt DateTime?
@@ -206,8 +211,8 @@ model course {
   photos                 CoursePhoto[]
   courseUserRegistration courseUserRegistration[]
   instructors            CourseInstructor[]
-  // Programação do curso (decisão 008). Na ida 1 só a migration preenche; o
-  // código ainda lê startTime/endTime/roomId daqui.
+  // Programação do curso (decisão 008): os horários. startTime/endTime/roomId
+  // acima são derivados deles, na mesma transação que os grava.
   sessions               CourseSession[]
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt

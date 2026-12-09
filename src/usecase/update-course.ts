@@ -100,7 +100,7 @@ export class UpdateCourseUseCase {
 
         // Mudou sala ou horário: sala ocupada por outro curso ou por uma reserva
         // (evento/reunião) é conferida e gravada na mesma transação, com a sala travada.
-        if (data.roomId || data.startTime || data.endTime) {
+        if ((data.roomId || data.startTime || data.endTime) && newRoomId) {
             const written = await this.courseRepository.updateInRoom(courseId, updatePayload, {
                 roomId: newRoomId,
                 startTime: newStart,

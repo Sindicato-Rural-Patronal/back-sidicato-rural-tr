@@ -42,8 +42,8 @@ export type RoomScheduleItem = {
     kind: RoomOccupantKind;
     id: string;
     title: string;
-    roomId: string;
-    roomName: string;
+    roomId: string | null;
+    roomName: string | null;
     startTime: Date;
     endTime: Date;
     /** Status do curso; null para reservas. */

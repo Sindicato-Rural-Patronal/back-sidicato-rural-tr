@@ -13,7 +13,7 @@ import type {
     RoomScheduleItem,
     PublicEventItem,
 } from '../../ports/external/room-booking-repository.js';
-import { courseDay, deadlineTime } from '../../lib/course-registration-rules.js';
+import { courseDay, courseSeats, deadlineTime } from '../../lib/course-registration-rules.js';
 import { searchKey } from './list-filters.js';
 
 export function createRoomBookingAdapter(prisma: PrismaClient): RoomBookingRepository {
@@ -167,15 +167,16 @@ endTime: { gt: from },
         const courses: {
             id: string;
             name: string;
-            roomId: string;
+            roomId: string | null;
             startTime: Date;
             endTime: Date;
             status: string;
             registrationDeadline: Date | null;
+            seats: number | null;
             room: {
  name: string;
 maxCapacity: number
-};
+} | null;
             _count: { courseUserRegistration: number };
         }[] = await this.prisma.course.findMany({
             where,
@@ -187,6 +188,7 @@ maxCapacity: number
                 endTime: true,
                 status: true,
                 registrationDeadline: true,
+                seats: true,
                 room: { select: { name: true,
 maxCapacity: true } },
                 _count: { select: { courseUserRegistration: { where: { isDeleted: false } } } },
@@ -200,14 +202,14 @@ select: roomBookingSelect });
                 id: c.id,
                 title: c.name,
                 roomId: c.roomId,
-                roomName: c.room.name,
+                roomName: c.room?.name ?? null,
                 startTime: c.startTime,
                 endTime: c.endTime,
                 status: c.status,
                 seriesId: null,
                 publicOnSite: false,
                 enrolled: c._count.courseUserRegistration,
-                maxStudents: c.room.maxCapacity,
+                maxStudents: courseSeats(c),
                 registrationDeadline: c.registrationDeadline
                     ? courseDay(c.registrationDeadline)
                     : null,

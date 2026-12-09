@@ -1,5 +1,6 @@
 import type { PrismaClient } from '../../generated/prisma/client.js';
 import { semRegistro } from './prisma-errors.js';
+import { courseSeats } from '../../lib/course-registration-rules.js';
 import type { courseUserRegistrationModel } from '../../generated/prisma/models/courseUserRegistration.js';
 import type {
     CourseRegistrationFilters,
@@ -19,6 +20,26 @@ import type {
  */
 export async function lockCourseSeats(tx: PrismaClient, courseId: string): Promise<void> {
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`course-seats:${courseId}`}))`;
+}
+
+/**
+ * As vagas que valem do curso (`courseSeats`), lidas na transação. Chame
+ * DEPOIS de `lockCourseSeats`: a edição do curso que muda as vagas pega a mesma
+ * trava (decisão 008, item 6.8), então a inscrição e a edição não se cruzam.
+ * Curso inexistente → 0 (nenhuma vaga).
+ */
+export async function readCourseSeats(tx: PrismaClient, courseId: string): Promise<number> {
+    const course: {
+        seats: number | null;
+        room: { maxCapacity: number } | null;
+    } | null = await tx.course.findFirst({
+        where: { id: courseId },
+        select: {
+            seats: true,
+            room: { select: { maxCapacity: true } },
+        },
+    });
+    return course ? courseSeats(course) : 0;
 }
 
 const userDataSelect = {
@@ -82,14 +103,15 @@ userDataId },
     async createWithCapacity(
         courseId: string,
         userDataId: string,
-        maxCapacity: number,
         options?: { confirmed?: boolean },
     ): Promise<courseUserRegistrationModel | 'FULL'> {
         // Conta e insere com as vagas do curso travadas: as inscrições do mesmo
-        // curso entram uma de cada vez e ninguém estoura a lotação.
+        // curso entram uma de cada vez e ninguém estoura a lotação. As vagas
+        // são lidas depois da trava, com a edição do curso fora do caminho.
         return this.prisma.$transaction(async (tx: unknown) => {
             const t = tx as PrismaClient;
             await lockCourseSeats(t, courseId);
+            const maxCapacity = await readCourseSeats(t, courseId);
             const count = await t.courseUserRegistration.count({
                 where: { courseId,
 isDeleted: false },

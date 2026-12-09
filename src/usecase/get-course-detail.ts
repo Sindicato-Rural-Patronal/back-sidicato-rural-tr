@@ -4,7 +4,7 @@ import type {
     CourseStatus,
 } from '../ports/external/course-repository.js';
 import { CourseNotFoundError } from '../errors/not-found.js';
-import { deadlineTime } from '../lib/course-registration-rules.js';
+import { courseSeats, deadlineTime } from '../lib/course-registration-rules.js';
 
 export type CourseFrontendDetail = {
     id: string;
@@ -60,7 +60,7 @@ export function mapToFrontend(course: CourseWithDetails): CourseFrontendDetail {
         status: course.status,
         title: course.name,
         description: course.description,
-        maxStudents: course.room.maxCapacity,
+        maxStudents: courseSeats(course),
         minStudents: course.minStudents,
         enrolled: course._count.courseUserRegistration,
         preEnrolled: course.preEnrolled,
@@ -73,7 +73,7 @@ export function mapToFrontend(course: CourseWithDetails): CourseFrontendDetail {
         startTime: course.startTime.toISOString().split('T')[1].slice(0, 5),
         endTime: course.endTime.toISOString().split('T')[1].slice(0, 5),
         workloadHours: course.workloadHours,
-        location: course.room.name,
+        location: course.room?.name ?? '',
         instructorName,
         instructors: course.instructors.map((ci) => ({
             id: ci.id,

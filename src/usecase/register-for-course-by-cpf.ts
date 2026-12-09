@@ -83,11 +83,7 @@ export class RegisterForCourseByCpfUseCase {
         }
 
         try {
-            const created = await this.registrationRepository.createWithCapacity(
-                courseId,
-                userData.id,
-                course.room.maxCapacity,
-            );
+            const created = await this.registrationRepository.createWithCapacity(courseId, userData.id);
             if (created === 'FULL') return { error: new CourseFullError() };
             await publishSafely(this.notifications, courseRegistrationEvent({
                 courseId,

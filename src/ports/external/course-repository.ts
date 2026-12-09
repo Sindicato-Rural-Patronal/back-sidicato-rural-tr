@@ -40,10 +40,11 @@ export type CourseUpdateData = {
 };
 
 export type CourseWithDetails = courseModel & {
+    /** Sala principal (decisão 008); null = curso sem horário em sala. */
     room: {
         name: string;
         maxCapacity: number;
-    };
+    } | null;
     photos: CoursePhotoModel[];
     _count: { courseUserRegistration: number };
     instructors: Array<{

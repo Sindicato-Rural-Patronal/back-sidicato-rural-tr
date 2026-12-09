@@ -47,7 +47,7 @@ describe('AdminRegisterPersonUseCase', () => {
 userDataId: 'person-1' });
         expect(result.error).toBeUndefined();
         expect(result.registrationId).toBe('reg-1');
-        expect(registrationRepo.createWithCapacity).toHaveBeenCalledWith('course-1', 'person-1', 20, {
+        expect(registrationRepo.createWithCapacity).toHaveBeenCalledWith('course-1', 'person-1', {
             confirmed: true,
         });
     });
