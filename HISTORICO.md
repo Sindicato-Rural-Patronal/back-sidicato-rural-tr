@@ -2,6 +2,22 @@
 
 O que mudou e por quê. As regras que valem hoje estão no `CLAUDE.md`. Este arquivo serve para entender de onde veio uma regra ou um dado estranho no banco. As entradas mais novas ficam no topo.
 
+## 09/12/2026: SR-162, programação dos cursos, ida 1 (decisão 008)
+
+- **O pedido.** O cliente (30/10) precisa de vários horários por dia no curso, cada um numa sala ou num local externo (um sítio, uma fazenda), com a sala livre nos buracos. Hoje o curso é um bloco só (`startTime` → `endTime`, numa sala), e um curso de dois dias ocupa a sala também à noite. A decisão 008 divide a mudança em duas idas à produção; esta é a primeira, sem código.
+- **Duas tabelas novas, nada removido** (`20261209160000_course_sessions`). `CourseSession` é um horário (um dia, início, término e um lugar) e `ExternalPlace` é o local externo, com a descrição uma vez só por lugar. Nenhuma coluna de `course` muda: na ida 2, `startTime`/`endTime` passam a ser o primeiro início e o último término da programação, e tudo que lê o bloco continua funcionando.
+  - Os três CHECK ficam no banco porque o `migrate diff` não os enxerga: término depois do início; o horário termina no dia em que começa, no máximo à meia-noite seguinte ("24:00", decisão 004); exatamente um lugar.
+  - As FKs são `Restrict`: tudo é soft-delete, e nenhum `DELETE` físico apaga horário em cascata.
+  - O nome do local externo é único entre os ativos pelo `nameSearch` (trigger com `immutable_unaccent_lower`, no desenho da busca do curso), para "Sítio São João" e "sitio sao joao" não virarem dois lugares.
+- **A conversão dos cursos que já existiam** (`20261209160100_course_sessions_fill`) é migration, e não script, porque script exigiria conectar no banco de produção. Regra escolhida pelo usuário em 09/12 (opção B): um horário por dia, do dia do início ao do término, no horário do curso, na sala do curso.
+  - Nunca cria conflito novo: cada horário é um pedaço do bloco antigo. E libera as noites dos cursos de vários dias, que é o que o cliente pediu. Os dias do meio continuam ocupados no horário do curso (a conversão não adivinha os dias sem aula).
+  - Curso cujo horário vira a meia-noite (início 19:00, término 17:00 de outro dia, ou término 00:00) é cortado na meia-noite: a ocupação fica exatamente a de hoje, e pedaço de duração zero não entra.
+  - Término antes ou igual ao início (dado inválido antigo) e curso excluído ficam sem horário.
+  - Só faz `INSERT` na tabela nova e pode rodar de novo sem duplicar (só pega curso ativo sem horário ativo). A série de dias é de inteiros, porque a série de `date` do Postgres devolve `timestamptz` e o dia passaria a depender do fuso da sessão.
+  - **Cria dado em produção (regra 7):** só sobe com a aprovação do usuário e o backup conferido. As consultas 6 e 7 da decisão conferem o resultado; a 7 tem de dar o mesmo antes e depois.
+- **Entre a ida 1 e a ida 2** o código não lê nem grava as tabelas: curso criado ou editado pela tela não atualiza os horários. A migration de reconciliação da ida 2 marca como excluídos os horários que não batem com o curso e roda o mesmo `INSERT`.
+- **Teste.** `e2e/course-sessions-migration.e2e_test.ts` roda o SQL do arquivo sobre cursos montados no banco, com os casos da decisão (1 dia, 3 dias, virando a meia-noite, término 00:00, término antes do início, curso excluído, sala excluída, 60 dias, rodar duas vezes) e confere que as linhas de `course` e a consulta 7 não mudam. Confere também os CHECK, as FKs, o trigger e o nome único. O `cleanDatabase` dos E2E passou a limpar as duas tabelas.
+
 ## 09/12/2026: SR-157, filtro `confirmed` nos inscritos do curso
 
 - O usuário quis ver, na aba de inscrições do curso no painel, só as confirmadas ou só as a confirmar. Como o painel pagina pelo servidor, o filtro nasceu na API: `GET /admin/courses/:courseId/registrations?confirmed=true|false`, valendo também para `total`/`totalPages`. Sem o parâmetro a consulta e a resposta são as de antes. O valor vai como texto no schema e é conferido pelo use case, para o inválido sair como o `excludeTransfers` dos lançamentos (400 "Parâmetro inválido: confirmed"). Sem migration.

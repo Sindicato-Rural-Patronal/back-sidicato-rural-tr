@@ -80,10 +80,10 @@ Exceções conhecidas à regra "Prisma só no adapter":
 1. *Antes de excluir*, barra só o que ainda está vivo e vai acontecer: sala presa por curso/reserva que não terminou, regra presa por administrador ativo. Registro já excluído ou coisa que já passou nunca barra.
 2. *Ao excluir*, o que só existe por causa do registro cai junto, na mesma transação. Ex.: excluir pessoa leva login, convite não usado, inscrições ativas, escala de instrutor, Unimed, propriedades, relações, contato público e vínculos com empresas.
 
-Nada disso é apagado de verdade; só sai das telas. Têm `isDeleted`: UserAdmin, UserData, UserInstructor, CourseInstructor, course, CoursePhoto, room, RoomBooking, News, courseUserRegistration, Property, Banner, ContactMessage, UserRelation, UnimedBeneficiario, Company, ReportTemplate e os modelos de categoria, caixa, lançamento, recorrência e forma de pagamento do financeiro. Todos esses têm `isDeleted` + `deletedAt`.
+Nada disso é apagado de verdade; só sai das telas. Têm `isDeleted`: UserAdmin, UserData, UserInstructor, CourseInstructor, course, CoursePhoto, CourseSession, ExternalPlace, room, RoomBooking, News, courseUserRegistration, Property, Banner, ContactMessage, UserRelation, UnimedBeneficiario, Company, ReportTemplate e os modelos de categoria, caixa, lançamento, recorrência e forma de pagamento do financeiro. Todos esses têm `isDeleted` + `deletedAt`.
 
 **Valor único + soft-delete.** Um `@unique` cheio conta as linhas excluídas e prende o valor para sempre. Há duas saídas:
-- **Índice parcial** `WHERE "isDeleted" = false`, quando o valor deve voltar a ficar livre: CPF de pessoa, inscrição ativa no curso, `UserAdmin.username`, nome da sala, CNPJ de empresa, nome do modelo de relatório da equipe (por conjunto, sem diferenciar maiúsculas). Vai na migration (não dá para escrever no schema).
+- **Índice parcial** `WHERE "isDeleted" = false`, quando o valor deve voltar a ficar livre: CPF de pessoa, inscrição ativa no curso, `UserAdmin.username`, nome da sala, CNPJ de empresa, nome do modelo de relatório da equipe (por conjunto, sem diferenciar maiúsculas), nome do local externo (pelo `nameSearch`, sem acento nem maiúscula). Vai na migration (não dá para escrever no schema).
 - **Upsert que revive a linha**, quando é o mesmo registro voltando: `UnimedBeneficiario` por pessoa, `UserInstructor`, `CourseInstructor` por (instrutor, curso), forma de pagamento por nome.
 
 Conferência de conflito em use case enxerga só os ativos; sem uma das duas saídas o `create` estoura P2002.
@@ -101,7 +101,7 @@ Conferência de conflito em use case enxerga só os ativos; sem uma das duas sa�
 - Links salvos aceitam só `http(s)` (`httpUrl` em `usecase/company-schema.ts`). Botão do banner também aceita caminho do site.
 
 **Busca sem acento** (`adapter/database/list-filters.ts`, usada nas listas e nas exportações).
-- **Texto:** "joao" acha "João". Os nomes são comparados nas colunas `*Search` com `searchKey(termo)`. São elas: `UserData.nameSearch`, `Company.nameSearch`/`tradeNameSearch`, `course.nameSearch`, `RoomBooking.titleSearch`. Um trigger as preenche (`*_fill_search`, função `immutable_unaccent_lower`); a aplicação nunca grava nelas.
+- **Texto:** "joao" acha "João". Os nomes são comparados nas colunas `*Search` com `searchKey(termo)`. São elas: `UserData.nameSearch`, `Company.nameSearch`/`tradeNameSearch`, `course.nameSearch`, `RoomBooking.titleSearch`, `ExternalPlace.nameSearch` (decisão 008; nenhuma busca o usa antes da ida 2). Um trigger as preenche (`*_fill_search`, função `immutable_unaccent_lower`); a aplicação nunca grava nelas.
 - **CPF e CNPJ:** só entram quando o termo parece documento (números e `.-/()+`), comparando os dígitos.
 - **Telefone:** mesma regra, a partir de 3 dígitos, em `phone`/`phone2`/`phone3`. Procura pelos dígitos e pelo termo digitado, porque cadastros antigos têm máscara.
 
@@ -482,6 +482,15 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 - Sem CHECK no banco, de propósito: um curso antigo com datas trocadas continua editável no resto.
 - Criar, e editar mudando sala ou horário, confere o conflito com cursos **e reservas** e grava numa transação só, com a sala travada (`createInRoom`/`updateInRoom`, a mesma trava `lockRoom` das reservas).
 - Sala ocupada → `POST` 400 / `PATCH` 409 "Sala ocupada: Curso "X" em 05/10 08:00–12:00".
+
+**Programação (decisão 008), ida 1 (SR-162):**
+- As tabelas `CourseSession` (um horário: dia, início, término e uma sala **ou** um local externo) e `ExternalPlace` (o local fora do Sindicato) existem, e a migration `20261209160100_course_sessions_fill` deu a cada curso ativo os horários equivalentes ao bloco de hoje (opção B da decisão, item 4):
+  - um horário por dia, do dia do início ao dia do término, com a hora de início e a de término do curso, na sala do curso;
+  - término com hora menor ou igual à do início em outro dia (19:00 → 17:00, ou término 00:00): o bloco contínuo cortado na meia-noite, sem pedaço de duração zero;
+  - término antes ou igual ao início, e curso excluído: nenhum horário.
+  - Só `INSERT` na tabela nova; nenhuma coluna de `course` muda. Rodar de novo não duplica: só pega curso ativo sem nenhum horário ativo. Teste: `e2e/course-sessions-migration.e2e_test.ts`, que roda o SQL do arquivo.
+- **Nenhum código lê nem grava as tabelas ainda:** rotas, respostas, conflito de sala e Swagger continuam no bloco do curso (`startTime`/`endTime`/`roomId`), como acima.
+- Até a ida 2, curso criado ou editado pela tela **não** atualiza os horários. A migration de reconciliação da ida 2 (`…_course_sessions_reconcile`) refaz os que não batem.
 
 **Abas da lista do painel (`GET /admin/courses?view=`, SR-057):**
 - Sem `view`, a lista é a de sempre (todos, do início mais cedo ao mais tarde).
@@ -1002,6 +1011,8 @@ Nomes como estão no `prisma/schema.prisma` (alguns em minúsculas). Detalhe de 
 | `course` | id, name, nameSearch, description, roomId (FK), startTime, endTime, status, price (Float), workloadHours, bannerUrl, bannerThumbUrl, eventNumber, minStudents, preEnrolled, waitlist, registrationDeadline, observations, isDeleted |
 | `CourseInstructor` | id, courseId, instructorId (FK→UserInstructor), title, category, isDeleted — único por (instrutor, curso) |
 | `CoursePhoto` | id, courseId, url, caption, isDeleted |
+| `CourseSession` | um horário da programação do curso (decisão 008, SR-162): id, courseId (FK), startTime, endTime (hora de parede; CHECK `CourseSession_time_order` fim > início e `CourseSession_same_day` no mesmo dia, no máximo à meia-noite seguinte), roomId? (FK→room) **ou** externalPlaceId? (FK→ExternalPlace) (CHECK `CourseSession_one_place`: exatamente um), isDeleted. FKs `Restrict`. Índices (roomId, startTime) e (courseId, startTime). Migrations `20261209160000_course_sessions` (tabela) e `20261209160100_course_sessions_fill` (os horários dos cursos que já existiam, ver Cursos, "Programação"). Na ida 1 nenhum código lê ou grava |
+| `ExternalPlace` | local fora do Sindicato onde acontece parte de um curso (decisão 008, SR-162): id, name, nameSearch (trigger `ExternalPlace_fill_search`; único entre os ativos, índice parcial `ExternalPlace_nameSearch_active_key`), description? (texto livre, aparece no site), isDeleted |
 | `courseUserRegistration` | id, courseId, userDataId, confirmed, attended (null/true/false), isDeleted — única ativa por (curso, pessoa) |
 | `registrationFicha` | id, registrationId (único, cascade), data (Bytes), filename, mimeType |
 | `room` | id, name (único entre ativas), description, maxCapacity, addressId, isDeleted |
