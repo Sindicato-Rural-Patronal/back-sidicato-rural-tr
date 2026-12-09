@@ -23,10 +23,14 @@ export function createTestPrisma(): PrismaClient {
  * O CASCADE só alcança tabela com FK para as listadas: `AdminInvite` não tem FK
  * (userDataId e rulesId são texto), por isso vai na lista, senão o convite de
  * uma rodada sobrava para a próxima. `ReportTemplate` também não tem FK.
+ * `ExternalPlace` só é apontado (pelos horários), não aponta para nada: também
+ * vai na lista.
  */
 export async function cleanDatabase(prisma: PrismaClient): Promise<void> {
     await prisma.$executeRawUnsafe(`
         TRUNCATE TABLE
+            "CourseSession",
+            "ExternalPlace",
             "RoomBooking",
             "courseUserRegistration",
             "CourseInstructor",
