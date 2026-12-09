@@ -76,8 +76,11 @@ responsible: row.responsible ?? null };
 }
 
 /**
- * Cursos e reservas não excluídos da sala que sobrepõem [start, end), por início.
- * Compartilhado com o adapter de cursos (criar/editar curso também respeita reservas).
+ * Quem ocupa a sala em [start, end), por início: os horários da programação
+ * (CourseSession ativo, em sala, de curso não excluído; decisão 008) e as
+ * reservas não excluídas. `exclude.courseId` tira todos os horários do curso
+ * que está sendo gravado; `exclude.bookingId`, a reserva editada.
+ * Compartilhado com o adapter de cursos (a programação também respeita reservas).
  */
 export async function findRoomOccupants(
     prisma: PrismaClient,
@@ -91,18 +94,19 @@ isDeleted: false,
 startTime: { lt: end },
 endTime: { gt: start } };
     // Em sequência: dentro de transação interativa as consultas usam a mesma conexão.
-    const courses: {
- id: string;
-name: string;
-startTime: Date;
-endTime: Date 
-}[] = await prisma.course.findMany({
+    const sessions: {
+        courseId: string;
+        startTime: Date;
+        endTime: Date;
+        course: { name: string };
+    }[] = await prisma.courseSession.findMany({
         where: { ...overlap,
-...(exclude?.courseId && { id: { not: exclude.courseId } }) },
-        select: { id: true,
-name: true,
-startTime: true,
-endTime: true },
+            course: { isDeleted: false },
+            ...(exclude?.courseId && { courseId: { not: exclude.courseId } }) },
+        select: { courseId: true,
+            startTime: true,
+            endTime: true,
+            course: { select: { name: true } } },
     });
     const bookings: {
  id: string;
@@ -121,11 +125,11 @@ startTime: true,
 endTime: true },
         });
     return [
-        ...courses.map(c => ({ kind: 'COURSE' as const,
-id: c.id,
-title: c.name,
-startTime: c.startTime,
-endTime: c.endTime })),
+        ...sessions.map(s => ({ kind: 'COURSE' as const,
+            id: s.courseId,
+            title: s.course.name,
+            startTime: s.startTime,
+            endTime: s.endTime })),
         ...bookings.map(b => ({ kind: b.type,
 id: b.id,
 title: b.title,

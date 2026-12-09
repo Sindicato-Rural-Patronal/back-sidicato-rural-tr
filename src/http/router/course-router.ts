@@ -262,11 +262,12 @@ enum: ['COURSE', 'EVENT', 'MEETING'] },
 export async function courseRouter(fastify: FastifyInstance, prisma: PrismaClient) {
     const courseRepository = createCourseAdapter(prisma);
     const roomRepository = createRoomAdapter(prisma);
+    const externalPlaceRepository = createExternalPlaceAdapter(prisma);
     const storage = createStorageAdapter();
 
     const uploadBannerUseCase = new UploadCourseBannerUseCase(storage, courseRepository);
     const createCourseController = new CreateCourseController(
-        new CreateCourseUseCase(courseRepository, roomRepository),
+        new CreateCourseUseCase(courseRepository, roomRepository, externalPlaceRepository),
         new CopyCourseExtrasUseCase(
             courseRepository,
             createInstructorAdapter(prisma),
@@ -287,7 +288,7 @@ export async function courseRouter(fastify: FastifyInstance, prisma: PrismaClien
         new ListAllCoursesUseCase(courseRepository),
     );
     const updateCourseController = new UpdateCourseController(
-        new UpdateCourseUseCase(courseRepository, roomRepository),
+        new UpdateCourseUseCase(courseRepository, roomRepository, externalPlaceRepository),
     );
     const deleteCourseController = new DeleteCourseController(
         new DeleteCourseUseCase(courseRepository),
@@ -301,7 +302,7 @@ export async function courseRouter(fastify: FastifyInstance, prisma: PrismaClien
     const getAdminCourseDetailController = new GetAdminCourseDetailController(
         new GetAdminCourseDetailUseCase(courseRepository),
     );
-    const listExternalPlaces = new ListExternalPlacesUseCase(createExternalPlaceAdapter(prisma));
+    const listExternalPlaces = new ListExternalPlacesUseCase(externalPlaceRepository);
 
     // Sugestões de local externo do formulário do curso (decisão 008, item 6.5).
     fastify.get(

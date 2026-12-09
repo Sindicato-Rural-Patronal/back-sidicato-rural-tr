@@ -2,6 +2,8 @@ import type { PrismaClient } from '../../generated/prisma/client.js';
 import { semRegistro } from './prisma-errors.js';
 import { buildCourseListWhere } from './list-filters.js';
 import { findRoomOccupants, lockRoom } from './room-booking-adapter.js';
+import { lockCourseSeats } from './registration-adapter.js';
+import type { RoomOccupant } from '../../ports/external/room-booking-repository.js';
 import type {
     CourseRepository,
     CourseWithDetails,
@@ -9,7 +11,10 @@ import type {
     CourseUpdateData,
     CourseListFilters,
     CourseListOrder,
-    RoomGuardedWrite,
+    CourseScheduleSave,
+    CourseScheduleSaved,
+    SessionToCheck,
+    SessionWrite,
 } from '../../ports/external/course-repository.js';
 import type { courseModel } from '../../generated/prisma/models/course.js';
 import type { CoursePhotoModel } from '../../generated/prisma/models.js';
@@ -110,7 +115,7 @@ data: updateData });
     async delete(id: string): Promise<boolean> {
         try {
             const now = new Date();
-            // Atômico: ou apaga tudo (fotos + inscrições + curso) ou nada.
+            // Atômico: ou apaga tudo (fotos + inscrições + horários + curso) ou nada.
             await this.prisma.$transaction([
                 this.prisma.coursePhoto.updateMany({
                     where: { courseId: id },
@@ -121,6 +126,13 @@ deletedAt: now },
                     where: { courseId: id },
                     data: { isDeleted: true,
 deletedAt: now },
+                }),
+                // Os horários da programação deixam de ocupar a sala (decisão 008).
+                this.prisma.courseSession.updateMany({
+                    where: { courseId: id,
+                        isDeleted: false },
+                    data: { isDeleted: true,
+                        deletedAt: now },
                 }),
                 this.prisma.course.update({
                     where: { id },
@@ -155,46 +167,85 @@ deletedAt: new Date() },
         }
     }
 
-    // Cursos e reservas (eventos/reuniões) dividem a agenda da sala: a checagem
-    // e a gravação ficam na mesma transação, com a sala travada.
-    createInRoom(data: CourseCreateData): Promise<RoomGuardedWrite<courseModel>> {
-        const { roomId, ...rest } = data;
-        return this.prisma.$transaction(async (tx: unknown) => {
-            const t = tx as PrismaClient;
-            await lockRoom(t, roomId);
-            const [conflict] = await findRoomOccupants(t, roomId, data.startTime, data.endTime);
-            if (conflict) return { conflict };
-            const result = await t.course.create({ data: { ...rest,
-room: { connect: { id: roomId } } } });
-            return { result };
-        });
-    }
-
-    async updateInRoom(
-        id: string,
-        data: CourseUpdateData,
-        slot: {
- roomId: string;
-startTime: Date;
-endTime: Date 
-},
-    ): Promise<RoomGuardedWrite<courseModel | null>> {
+    // Programação (decisão 008): horários e reservas dividem a agenda da sala.
+    // A checagem e a gravação ficam na mesma transação, com as salas travadas.
+    async saveWithSchedule<C>(save: CourseScheduleSave<C>): Promise<CourseScheduleSaved<C>> {
         try {
             return await this.prisma.$transaction(async (tx: unknown) => {
                 const t = tx as PrismaClient;
-                await lockRoom(t, slot.roomId);
-                const [conflict] = await findRoomOccupants(t, slot.roomId, slot.startTime, slot.endTime, { courseId: id });
-                if (conflict) return { conflict };
-                const { roomId, ...rest } = data;
-                const result = await t.course.update({
-                    where: { id },
-                    data: roomId ? { ...rest,
-room: { connect: { id: roomId } } } : rest,
-                });
-                return { result };
+                const schedule = save.schedule;
+                // Travas sempre na mesma ordem (salas em ordem crescente, depois as
+                // vagas): duas gravações nunca esperam uma pela outra em círculo.
+                const byRoom = new Map<string, SessionToCheck[]>();
+                for (const c of schedule?.check ?? []) byRoom.set(c.roomId, [...(byRoom.get(c.roomId) ?? []), c]);
+                const roomIds = [...byRoom.keys()].sort();
+                for (const roomId of roomIds) await lockRoom(t, roomId);
+                if (save.courseId && (save.lockSeats || save.seatsFloor !== undefined)) {
+                    await lockCourseSeats(t, save.courseId);
+                }
+
+                // Vagas antes do conflito, na ordem das validações (decisão 008, item 6.1).
+                if (save.courseId && save.seatsFloor !== undefined) {
+                    const enrolled = await t.courseUserRegistration.count({ where: { courseId: save.courseId,
+                        isDeleted: false } });
+                    if (enrolled > save.seatsFloor) {
+                        return { seatsShort: { enrolled,
+                            seats: save.seatsFloor } };
+                    }
+                }
+
+                if (roomIds.length) {
+                    const occupants = new Map<string, RoomOccupant[]>();
+                    for (const roomId of roomIds) {
+                        const entries = byRoom.get(roomId)!;
+                        const from = new Date(Math.min(...entries.map(e => e.startTime.getTime())));
+                        const to = new Date(Math.max(...entries.map(e => e.endTime.getTime())));
+                        occupants.set(roomId, await findRoomOccupants(t, roomId, from, to, save.courseId ? { courseId: save.courseId } : undefined));
+                    }
+                    const conflicts = save.guard(occupants);
+                    if (conflicts.length) return { conflicts };
+                }
+
+                const course: { id: string } = save.courseId
+                    ? await t.course.update({ where: { id: save.courseId },
+                        data: save.data,
+                        select: { id: true } })
+                    : await t.course.create({ data: save.data as CourseCreateData,
+                        select: { id: true } });
+
+                if (schedule) {
+                    const now = new Date();
+                    if (schedule.removeIds.length) {
+                        await t.courseSession.updateMany({
+                            where: { id: { in: schedule.removeIds },
+                                courseId: course.id,
+                                isDeleted: false },
+                            data: { isDeleted: true,
+                                deletedAt: now },
+                        });
+                    }
+                    const place = (s: SessionWrite) => ({ startTime: s.startTime,
+                        endTime: s.endTime,
+                        roomId: s.roomId,
+                        externalPlaceId: s.externalPlaceId });
+                    for (const s of schedule.sessions) {
+                        if (s.id && s.changed) await t.courseSession.update({ where: { id: s.id },
+                            data: place(s) });
+                    }
+                    const created = schedule.sessions.filter(s => !s.id).map(s => ({ courseId: course.id,
+                        ...place(s) }));
+                    if (created.length) await t.courseSession.createMany({ data: created });
+                    for (const p of schedule.placeDescriptions) {
+                        await t.externalPlace.update({ where: { id: p.id },
+                            data: { description: p.description } });
+                    }
+                }
+                return { result: course };
             });
         } catch (e) {
-            return { result: semRegistro(e, null) };
+            // Curso que sumiu no meio (P2025): 404. O resto sobe.
+            semRegistro(e, null);
+            return { notFound: true };
         }
     }
 }

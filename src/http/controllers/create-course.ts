@@ -2,13 +2,17 @@ import type { FastifyRequest, FastifyReply } from 'fastify';
 import type { CreateCourseUseCase } from '../../usecase/create-course.js';
 import type { CopyCourseExtrasUseCase } from '../../usecase/copy-course-extras.js';
 import { adminOf } from '../lib/route-auth.js';
+import type { CourseSessionInput } from '../../lib/course-schedule.js';
 
 type CreateCourseBody = {
     name: string;
     description: string;
-    roomId: string;
-    startTime: string;
-    endTime: string;
+    // Bloco antigo; com `schedule`, ignorado (decisão 008).
+    roomId?: string;
+    startTime?: string;
+    endTime?: string;
+    schedule?: CourseSessionInput[];
+    seats?: number | null;
     status?: 'PUBLIC' | 'PRIVATE' | 'UNPUBLISHED';
     price?: number;
     workloadHours?: number;
@@ -45,9 +49,14 @@ export class CreateCourseController {
             ...body,
             status: body.status ?? 'UNPUBLISHED',
             price: body.price ?? 0,
-            workloadHours: body.workloadHours ?? 0,
+            // Ausente: o use case soma os horários (com `schedule`) ou grava 0.
+            workloadHours: body.workloadHours,
         });
-        if (response.error) return reply.status(400).send({ error: response.error?.message });
+        if (response.error) {
+            // Conflito de sala: a lista inteira, para o editor marcar as linhas (decisão 008, item 5).
+            return reply.status(400).send({ error: response.error.message,
+                ...(response.conflicts && { conflicts: response.conflicts }) });
+        }
 
         const courseId = response.courseId!;
         if (this.copyExtrasUseCase && wantsCopy) {

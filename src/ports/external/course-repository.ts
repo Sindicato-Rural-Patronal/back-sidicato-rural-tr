@@ -7,7 +7,8 @@ export { CourseStatus };
 export type CourseCreateData = {
     name: string;
     description: string;
-    roomId: string;
+    /** Sala principal, derivada da programação; null = nenhum horário em sala. */
+    roomId: string | null;
     startTime: Date;
     endTime: Date;
     status?: CourseStatus;
@@ -17,12 +18,14 @@ export type CourseCreateData = {
     observations?: string;
     eventNumber?: string;
     minStudents?: number;
+    /** Vagas do curso; null = capacidade da sala principal. */
+    seats?: number | null;
 };
 
 export type CourseUpdateData = {
     name?: string;
     description?: string;
-    roomId?: string;
+    roomId?: string | null;
     startTime?: Date;
     endTime?: Date;
     status?: CourseStatus;
@@ -37,6 +40,7 @@ export type CourseUpdateData = {
     minStudents?: number;
     preEnrolled?: number;
     waitlist?: number;
+    seats?: number | null;
 };
 
 /** Horário ativo da programação, com o lugar (decisão 008). */
@@ -102,14 +106,75 @@ export type CourseListFilters = {
     endedBefore?: Date;
 };
 
-/** Gravação que confere a sala: ou grava (`result`), ou devolve quem ocupa (`conflict`). */
-export type RoomGuardedWrite<T> = {
- result: T;
-conflict?: undefined 
-} | {
- conflict: RoomOccupant;
-result?: undefined 
+/** Um horário da programação a gravar (decisão 008). */
+export type SessionWrite = {
+    /** Horário que já existe; null = criar. */
+    id: string | null;
+    startTime: Date;
+    endTime: Date;
+    roomId: string | null;
+    externalPlaceId: string | null;
+    /** Novo ou mudou. Horário com id que não mudou não é regravado. */
+    changed: boolean;
 };
+
+/** Horário em sala a conferir contra a ocupação da sala. */
+export type SessionToCheck = {
+    index: number;
+    startTime: Date;
+    endTime: Date;
+    roomId: string;
+};
+
+export type ScheduleWrite = {
+    sessions: SessionWrite[];
+    /** Horários ativos do curso que saíram: marcados como excluídos. */
+    removeIds: string[];
+    /** Descrições novas de locais externos que já existiam. */
+    placeDescriptions: {
+        id: string;
+        description: string;
+    }[];
+    /** Os horários novos ou mudados em sala. */
+    check: SessionToCheck[];
+};
+
+/**
+ * Recebe os ocupantes de cada sala conferida (sem os horários do próprio
+ * curso) e devolve os conflitos; vazio = pode gravar. Chamado dentro da
+ * transação, com as salas travadas.
+ */
+export type ScheduleGuard<C> = (occupantsByRoom: Map<string, RoomOccupant[]>) => C[];
+
+export type CourseScheduleSave<C> = {
+    /** null = criar o curso. */
+    courseId: string | null;
+    data: CourseCreateData | CourseUpdateData;
+    /** null = a programação não muda. */
+    schedule: ScheduleWrite | null;
+    guard: ScheduleGuard<C>;
+    /**
+     * Trava as vagas do curso (`lockCourseSeats`, a mesma das inscrições): o
+     * PATCH que muda `seats`, ou a sala principal de um curso com `seats` nulo.
+     */
+    lockSeats?: boolean;
+    /**
+     * As vagas que valem depois da gravação, quando mudam: contadas com a trava,
+     * as inscrições ativas não podem passar delas.
+     */
+    seatsFloor?: number;
+};
+
+export type CourseScheduleSaved<C> =
+    | { result: { id: string } }
+    | { conflicts: C[] }
+    | {
+ seatsShort: {
+        enrolled: number;
+        seats: number;
+    } 
+}
+    | { notFound: true };
 
 /** Ordem pelo inicio do curso: `asc` = mais cedo primeiro (padrao). */
 export type CourseListOrder = 'asc' | 'desc';
@@ -123,25 +188,14 @@ export interface CourseRepository {
     update(id: string, data: CourseUpdateData): Promise<courseModel | null>;
     delete(id: string): Promise<boolean>;
     /**
-     * Cria o curso com a sala travada (`pg_advisory_xact_lock`, a mesma trava
-     * das reservas): confere se outro curso ou reserva ocupa a sala no período e
-     * grava na mesma transação. Ocupada → `{ conflict }` e nada é gravado.
+     * Grava o curso e a programação numa transação (decisão 008, item 5):
+     * trava cada sala dos horários a conferir, em ordem crescente de id; lê os
+     * ocupantes de cada sala no intervalo dos horários dela (sem o próprio
+     * curso); passa pelo `guard`; trava as vagas quando `seatsFloor` vem; e só
+     * então grava o curso (com o bloco e a sala principal derivados), os
+     * horários (cria, atualiza, marca excluídos) e as descrições dos lugares.
      */
-    createInRoom(course: CourseCreateData): Promise<RoomGuardedWrite<courseModel>>;
-    /**
-     * Edita o curso que muda de sala ou de horário, com a mesma trava e a mesma
-     * checagem (o próprio curso não conta). `slot` = sala e horário depois da
-     * edição. Curso inexistente → `{ result: null }`.
-     */
-    updateInRoom(
-        id: string,
-        data: CourseUpdateData,
-        slot: {
- roomId: string;
-startTime: Date;
-endTime: Date 
-},
-    ): Promise<RoomGuardedWrite<courseModel | null>>;
+    saveWithSchedule<C>(save: CourseScheduleSave<C>): Promise<CourseScheduleSaved<C>>;
     addPhoto(courseId: string, url: string, caption?: string): Promise<CoursePhotoModel>;
     deletePhoto(photoId: string): Promise<boolean>;
 }
