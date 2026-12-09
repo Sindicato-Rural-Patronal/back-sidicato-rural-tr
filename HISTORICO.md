@@ -2,6 +2,10 @@
 
 O que mudou e por quê. As regras que valem hoje estão no `CLAUDE.md`. Este arquivo serve para entender de onde veio uma regra ou um dado estranho no banco. As entradas mais novas ficam no topo.
 
+## 09/12/2026: SR-157, filtro `confirmed` nos inscritos do curso
+
+- O usuário quis ver, na aba de inscrições do curso no painel, só as confirmadas ou só as a confirmar. Como o painel pagina pelo servidor, o filtro nasceu na API: `GET /admin/courses/:courseId/registrations?confirmed=true|false`, valendo também para `total`/`totalPages`. Sem o parâmetro a consulta e a resposta são as de antes. O valor vai como texto no schema e é conferido pelo use case, para o inválido sair como o `excludeTransfers` dos lançamentos (400 "Parâmetro inválido: confirmed"). Sem migration.
+
 ## 11/11/2026: SR-088, montador de relatórios, fase 1 (decisão 006)
 
 - **O pedido.** O cliente queria relatórios com campos escolhidos ("só nome e CPF", "nome e e-mail"). Em vez de um relatório fixo por combinação, as listas exportáveis passam a ser dinâmicas: quem exporta escolhe os campos e a ordem. Na fase 1, pessoas e inscrições; as outras fontes continuam no `export-data.ts` até a fase 2.

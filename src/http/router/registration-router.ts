@@ -314,7 +314,21 @@ nullable: true } } } },
                     required: ['courseId'],
                     properties: { courseId: { type: 'string' } },
                 },
-                querystring: paginationQuerystring,
+                // A paginação de sempre e o filtro de confirmação (SR-157). Texto, e
+                // não boolean, para o valor inválido sair como nos lançamentos:
+                // 400 "Parâmetro inválido: confirmed" (o use case confere).
+                querystring: {
+                    ...paginationQuerystring,
+                    properties: {
+                        ...paginationQuerystring.properties,
+                        confirmed: {
+                            type: 'string',
+                            example: 'true',
+                            description:
+                                'Filtro de confirmação: `true` = só as inscrições confirmadas; `false` = só as a confirmar; ausente ou vazio = todas. Vale para a lista e para `total`/`totalPages`. Outro valor → 400 "Parâmetro inválido: confirmed".',
+                        },
+                    },
+                },
                 response: {
                     200: pagedResponse({
                                     type: 'object',
@@ -353,7 +367,8 @@ properties: userDataProperties },
                 Params: { courseId: string };
                 Querystring: {
  page?: number;
-limit?: number 
+limit?: number;
+confirmed?: string;
 };
             }>,
             res: FastifyReply,

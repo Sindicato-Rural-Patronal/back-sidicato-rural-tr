@@ -4,7 +4,8 @@ import type { ListCourseRegistrationsUseCase } from '../../usecase/list-course-r
 type Params = { courseId: string };
 type Query = {
  page?: number;
-limit?: number 
+limit?: number;
+confirmed?: string;
 };
 
 export class ListCourseRegistrationsController {
@@ -14,10 +15,11 @@ export class ListCourseRegistrationsController {
 
     async handle(request: FastifyRequest<{
  Params: Params;
-Querystring: Query 
+Querystring: Query
 }>, reply: FastifyReply) {
-        const { page = 1, limit = 20 } = request.query;
-        const response = await this.useCase.execute(request.params.courseId, page, limit);
+        const { page = 1, limit = 20, confirmed } = request.query;
+        // `confirmed` inválido é lançado pelo use case (ValidationError → 400).
+        const response = await this.useCase.execute(request.params.courseId, page, limit, { confirmed });
         if (response.error) return reply.status(400).send({ error: response.error?.message });
         return reply.status(200).send({
             data: response.data,

@@ -228,6 +228,7 @@ Listas paginadas aceitam `?page=1&limit=20` e respondem `{ data, total, page, li
 | `GET /admin/companies` | `search`, `type`, `isPartner` |
 | `GET /admin/unimed` | `search` (nome/CPF/telefone da pessoa), `userDataId` |
 | `GET /admin/courses` | `status` (os 5), `search` (nome ou nº do evento), `year` (ano do início), `view` (`upcoming` \| `stored`, ver Cursos) |
+| `GET /admin/courses/:courseId/registrations` | `confirmed` (SR-157): `true` = só as confirmadas, `false` = só as a confirmar, ausente ou vazio = todas; vale para `total`/`totalPages`; outro valor → 400 "Parâmetro inválido: confirmed" |
 | `GET /admin/news` | `status` = PUBLISHED (no ar) / SCHEDULED (agendada) / UNPUBLISHED (rascunho), `search` (título) |
 | `GET /admin/contacts/messages` | `read`, `search` |
 | `GET /admin/audit-logs` | ver Auditoria |
@@ -518,7 +519,7 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 | `POST` | `/users/lookup-cpf` | `{ cpf, phoneEnd }` → `{ found, name }`, com o nome mascarado ("João D. S.") só quando os dois batem; CPF inválido, sem cadastro ou telefone que não confere → o mesmo `{ found: false, name: null }`; `phoneEnd` sem 4 dígitos → 400; 20/min por IP; limite por CPF (429). Não vai para a auditoria | Pública |
 | `POST` | `/courses/:courseId/register-by-cpf` | `{ cpf, phoneEnd }` → 201; **CPF sem cadastro ou telefone que não confere → o mesmo 404** "Não encontramos cadastro com este CPF e telefone." (o site segue para o `register-full`); `phoneEnd` sem 4 dígitos → 400; 10/min; limite por CPF (429) | Pública |
 | `POST` | `/courses/:courseId/register-full` | `{ name, phone, cpf, email?, rg?, birthDate?, address? }` → 201; CPF novo: cria a pessoa com o endereço como propriedade principal; CPF com cadastro: só inscreve se `phone` confere (ver abaixo), senão 409 `IdentityNotConfirmedError`; 10/min; limite por CPF (429) | Pública |
-| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `ficha` (metadados), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras) | `READ_COURSE` |
+| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `ficha` (metadados), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras). Paginada; `?confirmed=true\|false` filtra (ver Paginação e filtros); canceladas nunca entram | `READ_COURSE` |
 | `POST` | `/admin/courses/:courseId/registrations` | inscrição pela equipe `{ userDataId }`, já confirmada; ignora prazo, status e fim; respeita a lotação | `UPDATE_COURSE` |
 | `PATCH` | `/admin/registrations/:registrationId/confirm` | `{ confirmed: boolean }` (confirma ou desconfirma) | `UPDATE_COURSE` |
 | `PATCH` | `/admin/courses/:courseId/registrations/confirm-all` | confirma as pendentes → `{ confirmed }` | `UPDATE_COURSE` |

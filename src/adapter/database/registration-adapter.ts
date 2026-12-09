@@ -2,6 +2,7 @@ import type { PrismaClient } from '../../generated/prisma/client.js';
 import { semRegistro } from './prisma-errors.js';
 import type { courseUserRegistrationModel } from '../../generated/prisma/models/courseUserRegistration.js';
 import type {
+    CourseRegistrationFilters,
     RegistrationRepository,
     RegistrationWithUserData,
     RegistrationFichaFile,
@@ -51,6 +52,19 @@ createdAt: true } } as const;
 const registrationInclude = { userData: { select: userDataSelect },
 ficha: fichaMetaSelect } as const;
 
+/**
+ * As inscrições ativas do curso, com o filtro de confirmação da lista do
+ * painel (SR-157). A página e a contagem usam o mesmo `where`, para o `total`
+ * bater com a lista. Sem filtro, o `where` é o de sempre.
+ */
+function courseRegistrationsWhere(courseId: string, filters?: CourseRegistrationFilters) {
+    return {
+        courseId,
+        isDeleted: false,
+        ...(filters?.confirmed !== undefined && { confirmed: filters.confirmed }),
+    };
+}
+
 export function createRegistrationAdapter(prisma: PrismaClient): RegistrationRepository {
     return new RegistrationAdapter(prisma);
 }
@@ -97,10 +111,14 @@ isDeleted: false },
         });
     }
 
-    findByCourseId(courseId: string, skip?: number, take?: number): Promise<RegistrationWithUserData[]> {
+    findByCourseId(
+        courseId: string,
+        skip?: number,
+        take?: number,
+        filters?: CourseRegistrationFilters,
+    ): Promise<RegistrationWithUserData[]> {
         return this.prisma.courseUserRegistration.findMany({
-            where: { courseId,
-isDeleted: false },
+            where: courseRegistrationsWhere(courseId, filters),
             include: registrationInclude,
             // Ordem de chegada: a inscrição mais antiga primeiro (o `id` desempata
             // as que entraram no mesmo instante, para a paginação não repetir linha).
@@ -110,9 +128,8 @@ isDeleted: false },
         });
     }
 
-    countByCourseId(courseId: string): Promise<number> {
-        return this.prisma.courseUserRegistration.count({ where: { courseId,
-isDeleted: false } });
+    countByCourseId(courseId: string, filters?: CourseRegistrationFilters): Promise<number> {
+        return this.prisma.courseUserRegistration.count({ where: courseRegistrationsWhere(courseId, filters) });
     }
 
     findByUserDataAndCourse(
