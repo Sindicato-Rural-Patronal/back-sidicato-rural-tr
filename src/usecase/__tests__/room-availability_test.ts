@@ -58,6 +58,17 @@ title: 'Curso longo',
 endTime: new Date('2026-10-07T17:30:00.000Z') };
         expect(conflictMessage(o)).toBe('Sala ocupada: Curso "Curso longo" em 05/10 08:00–07/10 17:30');
     });
+
+    it('até a meia-noite sai 24:00, sem o dia seguinte; passando dela, com o dia', () => {
+        const night: RoomOccupant = { id: 'x',
+            kind: 'COURSE',
+            title: 'Noturno',
+            startTime: new Date('2026-10-05T19:00:00.000Z'),
+            endTime: new Date('2026-10-06T00:00:00.000Z') };
+        expect(conflictMessage(night)).toBe('Sala ocupada: Curso "Noturno" em 05/10 19:00–24:00');
+        expect(conflictMessage({ ...night,
+            endTime: new Date('2026-10-06T02:00:00.000Z') })).toBe('Sala ocupada: Curso "Noturno" em 05/10 19:00–06/10 02:00');
+    });
 });
 
 describe('findConflict', () => {
@@ -217,6 +228,26 @@ describe('findScheduleConflicts e scheduleConflictMessage (decisão 008, item 5)
         expect(msg.startsWith(`${one} No dia 06/10`)).toBe(true);
         expect(msg.endsWith('(07/10, 10:00–11:00). E mais 2 horários com conflito.')).toBe(true);
         expect(scheduleConflictMessage(conflicts.slice(0, 4))).toMatch(/E mais 1 horário com conflito\.$/);
+    });
+
+    it('o mesmo horário com dois ocupantes sai uma vez só e conta como um horário', () => {
+        const pair = (i: number, d: string) => [
+            { ...entry(i, `2026-10-${d}T08:00`, `2026-10-${d}T12:00`),
+                occupant: meeting(`a${i}`, `2026-10-${d}T08:00`, `2026-10-${d}T09:00`) },
+            { ...entry(i, `2026-10-${d}T08:00`, `2026-10-${d}T12:00`),
+                occupant: { ...meeting(`b${i}`, `2026-10-${d}T10:00`, `2026-10-${d}T11:00`),
+                    kind: 'EVENT' as const,
+                    title: 'Feira' } },
+        ];
+        const two = pair(0, '05');
+        expect(scheduleConflictMessage(two)).toBe(
+            'No dia 05/10, das 08:00 às 12:00, a sala Auditório está ocupada: '
+            + 'Reunião "Diretoria" (05/10, 08:00–09:00) e Evento "Feira" (05/10, 10:00–11:00).',
+        );
+        // 4 horários (8 pares): três frases e "E mais 1 horário".
+        const msg = scheduleConflictMessage([...two, ...pair(1, '06'), ...pair(2, '07'), ...pair(3, '08')]);
+        expect(msg.match(/No dia/g)).toHaveLength(3);
+        expect(msg).toMatch(/E mais 1 horário com conflito\.$/);
     });
 
     it('término à meia-noite sai como 24:00; ocupante que atravessa o dia mostra os dois dias', () => {
