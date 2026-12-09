@@ -14,6 +14,7 @@ import {
     wallFromParts,
     wallHm,
 } from './brasilia-time.js';
+import type { SessionSnapshot } from '../ports/external/course-repository.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -208,6 +209,18 @@ externalPlace: { name: string } | null
 ): boolean {
     if (a.roomId !== null || b.roomId !== null) return a.roomId === b.roomId;
     return !!a.externalPlace && !!b.externalPlace && placeKey(a.externalPlace.name) === placeKey(b.externalPlace.name);
+}
+
+/**
+ * Os mesmos horários (id, início, fim, sala e lugar externo), em qualquer
+ * ordem. Serve para ver, dentro da transação, se a programação que o plano
+ * leu ainda é a gravada.
+ */
+export function sameSessions(a: SessionSnapshot[], b: SessionSnapshot[]): boolean {
+    if (a.length !== b.length) return false;
+    const key = (s: SessionSnapshot) => [s.id, s.startTime.getTime(), s.endTime.getTime(), s.roomId ?? '', s.externalPlaceId ?? ''].join('|');
+    const keys = new Set(a.map(key));
+    return keys.size === a.length && b.every(s => keys.has(key(s)));
 }
 
 /** Dias do primeiro ao último horário, contando os dois (0 = nenhum horário). */

@@ -13,14 +13,28 @@ import type {
     CourseListOrder,
     CourseScheduleSave,
     CourseScheduleSaved,
+    SessionSnapshot,
     SessionToCheck,
     SessionWrite,
 } from '../../ports/external/course-repository.js';
+import { sameSessions } from '../../lib/course-schedule.js';
 import type { courseModel } from '../../generated/prisma/models/course.js';
 import type { CoursePhotoModel } from '../../generated/prisma/models.js';
 
 export function createCourseAdapter(prisma: PrismaClient): CourseRepository {
     return new CourseAdapter(prisma);
+}
+
+/**
+ * Trava a linha do curso até o fim da transação e diz se ele ainda está ativo
+ * (lido depois da trava). `FOR NO KEY UPDATE`: duas gravações do curso, ou a
+ * gravação e a exclusão, passam uma de cada vez, mas a inscrição (que só
+ * referencia o curso, com `FOR KEY SHARE`) não espera por ela.
+ */
+async function lockCourse(tx: PrismaClient, courseId: string): Promise<boolean> {
+    const rows: { isDeleted: boolean }[] = await tx.$queryRaw`
+        SELECT "isDeleted" FROM "course" WHERE id = ${courseId} FOR NO KEY UPDATE`;
+    return rows.length > 0 && !rows[0].isDeleted;
 }
 
 type SessionOrder = { startTime: 'asc' } | { id: 'asc' };
@@ -115,8 +129,15 @@ data: updateData });
     async delete(id: string): Promise<boolean> {
         try {
             const now = new Date();
-            // Atômico: ou apaga tudo (fotos + inscrições + horários + curso) ou nada.
+            // Atômico: ou apaga tudo (curso + fotos + inscrições + horários) ou nada.
+            // O curso primeiro: a trava da linha dele vem antes da dos horários, na
+            // mesma ordem da gravação da programação (saveWithSchedule).
             await this.prisma.$transaction([
+                this.prisma.course.update({
+                    where: { id },
+                    data: { isDeleted: true,
+deletedAt: now },
+                }),
                 this.prisma.coursePhoto.updateMany({
                     where: { courseId: id },
                     data: { isDeleted: true,
@@ -133,11 +154,6 @@ deletedAt: now },
                         isDeleted: false },
                     data: { isDeleted: true,
                         deletedAt: now },
-                }),
-                this.prisma.course.update({
-                    where: { id },
-                    data: { isDeleted: true,
-deletedAt: now },
                 }),
             ]);
             return true;
@@ -171,11 +187,28 @@ deletedAt: new Date() },
     // A checagem e a gravação ficam na mesma transação, com as salas travadas.
     async saveWithSchedule<C>(save: CourseScheduleSave<C>): Promise<CourseScheduleSaved<C>> {
         try {
-            return await this.prisma.$transaction(async (tx: unknown) => {
+            return await this.prisma.$transaction(async (tx: unknown): Promise<CourseScheduleSaved<C>> => {
                 const t = tx as PrismaClient;
                 const schedule = save.schedule;
-                // Travas sempre na mesma ordem (salas em ordem crescente, depois as
-                // vagas): duas gravações nunca esperam uma pela outra em círculo.
+                // Travas sempre na mesma ordem (o curso, as salas em ordem crescente,
+                // depois as vagas): duas gravações nunca esperam uma pela outra em círculo.
+                // O curso primeiro: duas gravações do mesmo curso (duas abas) passam uma
+                // de cada vez, e a segunda vê o que a primeira gravou.
+                if (save.courseId) {
+                    if (!(await lockCourse(t, save.courseId))) return { notFound: true };
+                    if (save.expectedSessions) {
+                        const current: SessionSnapshot[] = await t.courseSession.findMany({
+                            where: { courseId: save.courseId,
+                                isDeleted: false },
+                            select: { id: true,
+                                startTime: true,
+                                endTime: true,
+                                roomId: true,
+                                externalPlaceId: true },
+                        });
+                        if (!sameSessions(current, save.expectedSessions)) return { stale: true };
+                    }
+                }
                 const byRoom = new Map<string, SessionToCheck[]>();
                 for (const c of schedule?.check ?? []) byRoom.set(c.roomId, [...(byRoom.get(c.roomId) ?? []), c]);
                 const roomIds = [...byRoom.keys()].sort();
@@ -207,7 +240,8 @@ deletedAt: new Date() },
                 }
 
                 const course: { id: string } = save.courseId
-                    ? await t.course.update({ where: { id: save.courseId },
+                    ? await t.course.update({ where: { id: save.courseId,
+                        isDeleted: false },
                         data: save.data,
                         select: { id: true } })
                     : await t.course.create({ data: save.data as CourseCreateData,
@@ -241,6 +275,11 @@ deletedAt: new Date() },
                     }
                 }
                 return { result: course };
+            }, {
+                // Um curso convertido de 60 dias com o "Começa em" mudado faz uns 60
+                // UPDATEs; o padrão (5 s) é curto. maxWait: espera por uma conexão livre.
+                maxWait: 5000,
+                timeout: 15000,
             });
         } catch (e) {
             // Curso que sumiu no meio (P2025): 404. O resto sobe.

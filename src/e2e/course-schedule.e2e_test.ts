@@ -13,6 +13,7 @@ import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { createTestApp } from './helpers/create-test-app.js';
 import { createTestPrisma, cleanDatabase, seedSuperAdmin, loginAndGetToken, bearer } from './helpers/db.js';
+import { createCourseAdapter } from '../adapter/database/course-adapter.js';
 
 let app: FastifyInstance;
 let prisma: PrismaClient;
@@ -354,6 +355,88 @@ describe('editar a programação', () => {
                 before: '26/03 08:00–12:00 AUDITORIO',
                 after: '26/03 13:00–17:00 AUDITORIO' },
         ]));
+    });
+});
+
+describe('duas gravações do mesmo curso (SR-167)', () => {
+    const STALE = 'A programação deste curso foi alterada em outra tela enquanto você editava. '
+        + 'Recarregue a página (F5) e confira os horários antes de salvar de novo.';
+    const active = (courseId: string) => prisma.courseSession.findMany({ where: { courseId,
+        isDeleted: false } });
+
+    it('quatro abas acrescentam o mesmo horário em local externo: nenhum horário repetido', async () => {
+        const id = await createOk([external('Sítio Boa Vista', '04-20', '08:00', '12:00')], { seats: 10 });
+        const [a] = (await detail(id)).schedule;
+        const body = { schedule: [{ id: a.id,
+            startTime: a.startTime,
+            endTime: a.endTime,
+            externalPlace: { name: 'Sítio Boa Vista' } }, external('Sítio Boa Vista', '04-21', '08:00', '12:00')] };
+        const results = await Promise.all([1, 2, 3, 4].map(() => inject('PATCH', `/courses/${id}`, body)));
+        const codes = results.map(r => r.statusCode);
+        expect(codes, results.map(r => r.body).join(' | ')).toContain(200);
+        for (const r of results) {
+            expect([200, 409], r.body).toContain(r.statusCode);
+            if (r.statusCode === 409) expect(r.json().error).toBe(STALE);
+        }
+        const left = await active(id);
+        expect(left).toHaveLength(2);
+        expect(left.filter(s => s.startTime.toISOString() === at('04-21 08:00'))).toHaveLength(1);
+    });
+
+    it('adapter: programação diferente da lida → stale, nada gravado; curso excluído → notFound', async () => {
+        const id = await createOk([room(auditorio, '04-23', '08:00', '12:00')]);
+        const [s] = await active(id);
+        const repo = createCourseAdapter(prisma);
+        const base = { courseId: id,
+            data: { name: 'NOME NOVO' },
+            schedule: { sessions: [{ id: null,
+                startTime: new Date(at('04-24 08:00')),
+                endTime: new Date(at('04-24 12:00')),
+                roomId: auditorio,
+                externalPlaceId: null,
+                changed: true }],
+            removeIds: [],
+            placeDescriptions: [],
+            check: [] },
+            guard: () => [] };
+        const read = { id: s.id,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            roomId: s.roomId,
+            externalPlaceId: s.externalPlaceId };
+        // Outra tela mudou o término depois da leitura.
+        expect(await repo.saveWithSchedule({ ...base,
+            expectedSessions: [{ ...read,
+                endTime: new Date(at('04-23 11:00')) }] })).toEqual({ stale: true });
+        expect(await active(id)).toHaveLength(1);
+        expect((await prisma.course.findUniqueOrThrow({ where: { id } })).name).not.toBe('NOME NOVO');
+        // Com a leitura certa, grava.
+        expect(await repo.saveWithSchedule({ ...base,
+            expectedSessions: [read] })).toEqual({ result: { id } });
+        expect(await active(id)).toHaveLength(2);
+        await prisma.course.update({ where: { id },
+            data: { isDeleted: true } });
+        expect(await repo.saveWithSchedule({ ...base,
+            data: { name: 'DEPOIS DE EXCLUIR' } })).toEqual({ notFound: true });
+        expect((await prisma.course.findUniqueOrThrow({ where: { id } })).name).toBe('NOME NOVO');
+    });
+
+    it('PATCH ao mesmo tempo que a exclusão: o curso sai sem horário ativo, sem erro 500', async () => {
+        for (const day of ['04-26', '04-28', '04-14']) {
+            const id = await createOk([external('Sítio Boa Vista', day, '08:00', '12:00')], { seats: 10 });
+            const [a] = (await detail(id)).schedule;
+            const [patch, removed] = await Promise.all([
+                inject('PATCH', `/courses/${id}`, { schedule: [{ id: a.id,
+                    startTime: a.startTime,
+                    endTime: a.endTime,
+                    externalPlace: { name: 'Sítio Boa Vista' } }, external('Sítio Boa Vista', `${day.slice(0, 3)}${Number(day.slice(3)) + 1}`, '08:00', '12:00')] }),
+                inject('DELETE', `/courses/${id}`),
+            ]);
+            expect(removed.statusCode, removed.body).toBeLessThan(300);
+            expect([200, 404], patch.body).toContain(patch.statusCode);
+            expect((await prisma.course.findUniqueOrThrow({ where: { id } })).isDeleted).toBe(true);
+            expect(await active(id)).toHaveLength(0);
+        }
     });
 });
 

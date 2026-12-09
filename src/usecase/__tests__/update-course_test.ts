@@ -119,6 +119,8 @@ describe('UpdateCourseUseCase', () => {
             expect(save.data).not.toHaveProperty('seats');
             expect(save.lockSeats).toBe(false);
             expect(save.seatsFloor).toBeUndefined();
+            // Sem programação a gravar, nada a conferir.
+            expect(save.expectedSessions).toBeUndefined();
         });
 
         it('curso antigo com datas trocadas continua editável no que não é data', async () => {
@@ -230,6 +232,31 @@ describe('UpdateCourseUseCase', () => {
     });
 
     describe('programação (schedule)', () => {
+        it('manda ao adapter os horários que o plano leu, para conferir dentro da transação', async () => {
+            await uc().execute({ courseId: 'course-001',
+                schedule: [{ id: 's1',
+                    startTime: '2026-07-01T08:00:00.000Z',
+                    endTime: '2026-07-01T12:00:00.000Z',
+                    roomId: ROOM }] });
+            expect(saved().expectedSessions).toEqual(['01', '02', '03'].map((day, i) => ({ id: `s${i + 1}`,
+                startTime: new Date(`2026-07-${day}T08:00:00.000Z`),
+                endTime: new Date(`2026-07-${day}T12:00:00.000Z`),
+                roomId: ROOM,
+                externalPlaceId: null })));
+        });
+
+        it('programação mudada em outra tela no meio (duas abas) → 409 para recarregar', async () => {
+            saving({ stale: true });
+            const result = await uc().execute({ courseId: 'course-001',
+                schedule: [{ id: 's1',
+                    startTime: '2026-07-01T08:00:00.000Z',
+                    endTime: '2026-07-01T12:00:00.000Z',
+                    roomId: ROOM }] });
+            expect(result.error).toBeInstanceOf(ConflictError);
+            expect(result.error?.message).toBe('A programação deste curso foi alterada em outra tela enquanto você editava. '
+                + 'Recarregue a página (F5) e confira os horários antes de salvar de novo.');
+        });
+
         it('horário sem mudança não é conferido; o que saiu é excluído', async () => {
             saving(null, [DIRETORIA]);
             const result = await uc().execute({ courseId: 'course-001',

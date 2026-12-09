@@ -27,6 +27,9 @@ export const SEATS_MAX = 'As vagas vão até 10.000.';
 export const SEATS_LIMIT = 10_000;
 export const SEATS_REQUIRED = 'Informe o número de vagas: o curso não usa sala do Sindicato.';
 export const BY_DAY_OLD_FORM = 'Este curso tem programação por dia. Recarregue a página (Ctrl+F5) para editar a programação.';
+/** 409: outra tela gravou a programação do curso depois que esta a leu. */
+export const SCHEDULE_STALE = 'A programação deste curso foi alterada em outra tela enquanto você editava. '
+    + 'Recarregue a página (F5) e confira os horários antes de salvar de novo.';
 
 export const seatsShortMessage = (enrolled: number, seats: number) =>
     `O curso já tem ${enrolled} inscritos e ficaria com ${seats} vagas. Aumente as vagas ou escolha outra sala.`;
@@ -186,7 +189,8 @@ export type SaveOutcome =
         message: string 
 }
     | { seatsShort: string }
-    | { notFound: true };
+    | { notFound: true }
+    | { stale: true };
 
 export async function saveCourseSchedule(
     repo: CourseRepository,
@@ -199,5 +203,6 @@ export async function saveCourseSchedule(
             message: scheduleConflictMessage(saved.conflicts) };
     }
     if ('seatsShort' in saved) return { seatsShort: seatsShortMessage(saved.seatsShort.enrolled, saved.seatsShort.seats) };
+    if ('stale' in saved) return { stale: true };
     return { notFound: true };
 }

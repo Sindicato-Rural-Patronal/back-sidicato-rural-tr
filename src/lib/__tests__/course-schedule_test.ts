@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    sameSessions,
     spanDays,
     entriesFromBlock,
     mainRoomOf,
@@ -299,6 +300,24 @@ describe('planSchedule: os limites só barram o que cresce (curso grande já gra
         expect(errorOf(withLast('2027-06-01'), ctx({ existing }))).toBeUndefined();
         expect(errorOf(withLast('2027-05-01'), ctx({ existing }))).toBeUndefined();
         expect(errorOf(withLast('2027-06-02'), ctx({ existing }))).toBe('A programação passa de um ano. Confira as datas.');
+    });
+
+    it('sameSessions: mesma lista em qualquer ordem; muda se mudar id, hora, sala ou lugar', () => {
+        const snap = (id: string, day: string, roomId: string | null = SALA, externalPlaceId: string | null = null) => ({ id,
+            startTime: w(`2026-10-${day}T08:00`),
+            endTime: w(`2026-10-${day}T12:00`),
+            roomId,
+            externalPlaceId });
+        const a = [snap('s1', '05'), snap('s2', '06')];
+        expect(sameSessions(a, [snap('s2', '06'), snap('s1', '05')])).toBe(true);
+        expect(sameSessions([], [])).toBe(true);
+        expect(sameSessions(a, [snap('s1', '05')])).toBe(false);
+        expect(sameSessions(a, [snap('s1', '05'), snap('s3', '06')])).toBe(false);
+        expect(sameSessions(a, [snap('s1', '05'), snap('s2', '07')])).toBe(false);
+        expect(sameSessions(a, [snap('s1', '05'), snap('s2', '06', OUTRA)])).toBe(false);
+        expect(sameSessions(a, [snap('s1', '05'), snap('s2', '06', null, 'lugar-1')])).toBe(false);
+        // Repetido não engana a contagem.
+        expect(sameSessions([snap('s1', '05'), snap('s1', '05')], [snap('s1', '05'), snap('s2', '06')])).toBe(false);
     });
 
     it('spanDays conta o primeiro e o último dia', () => {

@@ -18,6 +18,7 @@ import {
     resolvePlaces,
     saveCourseSchedule,
     SCHEDULE_REQUIRED,
+    SCHEDULE_STALE,
     scheduleWrite,
     SEATS_REQUIRED,
     seatsError,
@@ -196,6 +197,15 @@ export class UpdateCourseUseCase {
             guard: prepared && write ? conflictGuard(prepared, write) : () => [],
             lockSeats,
             seatsFloor: newEffective !== courseSeats(existing) ? newEffective : undefined,
+            // O plano saiu destes horários: se outra tela gravou a programação no
+            // meio, o adapter recusa em vez de somar os horários das duas.
+            expectedSessions: write
+                ? existingSessions.map(s => ({ id: s.id,
+                    startTime: s.startTime,
+                    endTime: s.endTime,
+                    roomId: s.roomId,
+                    externalPlaceId: s.externalPlace?.id ?? null }))
+                : undefined,
         });
         if ('conflicts' in outcome) {
             return { error: new RoomAlreadyBookedError(outcome.message),
@@ -203,6 +213,7 @@ export class UpdateCourseUseCase {
         }
         if ('seatsShort' in outcome) return { error: new ValidationError(outcome.seatsShort) };
         if ('notFound' in outcome) return { error: new CourseNotFoundError() };
+        if ('stale' in outcome) return { error: new ConflictError(SCHEDULE_STALE) };
         return {};
     }
 }

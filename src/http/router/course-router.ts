@@ -677,6 +677,7 @@ nullable: true } } },
 - All fields are optional — only the fields sent are updated
 - Para limpar um campo, mande \`null\` (texto vazio também vale nos de texto): \`registrationDeadline\`, \`observations\` e \`eventNumber\` ficam sem valor; \`price\`, \`workloadHours\`, \`minStudents\`, \`preEnrolled\` e \`waitlist\` voltam a 0 (colunas sem null)
 - **Programação (decisão 008):** \`schedule\` é a lista inteira: horário com \`id\` do curso é atualizado, sem \`id\` é criado, e o horário ativo que não veio é excluído. Só os novos ou mudados passam pela checagem de sala; conflito → **409** com \`conflicts\`. Sem \`schedule\`, a programação não muda.
+- **Duas gravações do mesmo curso** (duas abas) passam uma de cada vez: se a programação mudou depois que esta gravação a leu → **409** "A programação deste curso foi alterada em outra tela enquanto você editava. Recarregue a página (F5) e confira os horários antes de salvar de novo.", sem gravar nada. Curso excluído no meio → 404.
 - **Corpo antigo** (\`roomId\`, \`startTime\`, \`endTime\`, sem \`schedule\`): iguais aos do curso → nada muda; diferentes num curso DAILY ou CONTINUOUS → a programação é refeita pelo bloco; num curso BY_DAY → 409 "Este curso tem programação por dia. Recarregue a página (Ctrl+F5) para editar a programação."
 - \`seats\`: número de 1 a 10.000; \`null\` volta para a capacidade da sala principal; ausente não muda. As vagas que valem não podem ficar abaixo das inscrições ativas (400).
 - \`workloadHours\` não é recalculado pela programação.

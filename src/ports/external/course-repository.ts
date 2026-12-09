@@ -118,6 +118,15 @@ export type SessionWrite = {
     changed: boolean;
 };
 
+/** Um horário ativo do curso como o plano o leu (para ver se mudou no meio). */
+export type SessionSnapshot = {
+    id: string;
+    startTime: Date;
+    endTime: Date;
+    roomId: string | null;
+    externalPlaceId: string | null;
+};
+
 /** Horário em sala a conferir contra a ocupação da sala. */
 export type SessionToCheck = {
     index: number;
@@ -163,6 +172,13 @@ export type CourseScheduleSave<C> = {
      * as inscrições ativas não podem passar delas.
      */
     seatsFloor?: number;
+    /**
+     * Os horários ativos do curso que o plano leu, fora da transação. Com a
+     * trava do curso, o adapter confere que ainda são os mesmos (id, início,
+     * fim, sala e lugar externo); se não forem, devolve `{ stale: true }` e não
+     * grava nada. Só no PATCH que grava a programação.
+     */
+    expectedSessions?: SessionSnapshot[];
 };
 
 export type CourseScheduleSaved<C> =
@@ -174,7 +190,9 @@ export type CourseScheduleSaved<C> =
         seats: number;
     } 
 }
-    | { notFound: true };
+    | { notFound: true }
+    /** A programação mudou depois de lida (outra aba gravou antes). */
+    | { stale: true };
 
 /** Ordem pelo inicio do curso: `asc` = mais cedo primeiro (padrao). */
 export type CourseListOrder = 'asc' | 'desc';
@@ -188,8 +206,10 @@ export interface CourseRepository {
     update(id: string, data: CourseUpdateData): Promise<courseModel | null>;
     delete(id: string): Promise<boolean>;
     /**
-     * Grava o curso e a programação numa transação (decisão 008, item 5):
-     * trava cada sala dos horários a conferir, em ordem crescente de id; lê os
+     * Grava o curso e a programação numa transação (decisão 008, item 5). As
+     * travas vão sempre na mesma ordem: a linha do curso (PATCH; curso excluído
+     * → `notFound`; programação diferente da lida → `stale`), cada sala dos
+     * horários a conferir, em ordem crescente de id, e as vagas. Lê os
      * ocupantes de cada sala no intervalo dos horários dela (sem o próprio
      * curso); passa pelo `guard`; trava as vagas quando `seatsFloor` vem; e só
      * então grava o curso (com o bloco e a sala principal derivados), os
