@@ -18,10 +18,29 @@ export function createCourseAdapter(prisma: PrismaClient): CourseRepository {
     return new CourseAdapter(prisma);
 }
 
+type SessionOrder = { startTime: 'asc' } | { id: 'asc' };
+const SESSION_ORDER: SessionOrder[] = [{ startTime: 'asc' }, { id: 'asc' }];
+
 const courseIncludes = {
     room: { select: { name: true,
 maxCapacity: true } },
     photos: { where: { isDeleted: false } },
+    // Programação (decisão 008): os horários ativos, por início, com o lugar.
+    sessions: {
+        where: { isDeleted: false },
+        orderBy: SESSION_ORDER,
+        select: {
+            id: true,
+            startTime: true,
+            endTime: true,
+            roomId: true,
+            room: { select: { id: true,
+                name: true } },
+            externalPlace: { select: { id: true,
+                name: true,
+                description: true } },
+        },
+    },
     _count: { select: { courseUserRegistration: { where: { isDeleted: false } } } },
     instructors: {
         where: { isDeleted: false },

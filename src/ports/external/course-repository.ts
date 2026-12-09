@@ -39,6 +39,24 @@ export type CourseUpdateData = {
     waitlist?: number;
 };
 
+/** Horário ativo da programação, com o lugar (decisão 008). */
+export type CourseSessionDetail = {
+    id: string;
+    /** Hora de parede (decisão 004). */
+    startTime: Date;
+    endTime: Date;
+    roomId: string | null;
+    room: {
+        id: string;
+        name: string;
+    } | null;
+    externalPlace: {
+        id: string;
+        name: string;
+        description: string | null;
+    } | null;
+};
+
 export type CourseWithDetails = courseModel & {
     /** Sala principal (decisão 008); null = curso sem horário em sala. */
     room: {
@@ -46,6 +64,8 @@ export type CourseWithDetails = courseModel & {
         maxCapacity: number;
     } | null;
     photos: CoursePhotoModel[];
+    /** Horários ativos, por início. */
+    sessions: CourseSessionDetail[];
     _count: { courseUserRegistration: number };
     instructors: Array<{
         id: string;

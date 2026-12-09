@@ -119,3 +119,78 @@ caption: null }],
         });
     });
 });
+
+describe('programação no detalhe (decisão 008, item 6.3)', () => {
+    const room = { id: 'sala-a',
+        name: 'Sala A' };
+    const sitio = { id: 'lugar-1',
+        name: 'Sítio São João',
+        description: 'Estrada da Lagoa, km 4' };
+    const session = (id: string, a: string, b: string, where: 'sala' | 'sitio' = 'sala') => ({
+        id,
+        startTime: new Date(`${a}:00.000Z`),
+        endTime: new Date(`${b}:00.000Z`),
+        roomId: where === 'sala' ? room.id : null,
+        room: where === 'sala' ? room : null,
+        externalPlace: where === 'sitio' ? sitio : null,
+    });
+    const detail = async (over: Record<string, unknown>) => {
+        vi.mocked(mockCourseRepo.findById).mockResolvedValue({ ...fakeCourse,
+            roomId: room.id,
+            seats: null,
+            ...over } as any);
+        return (await new GetCourseDetailUseCase(mockCourseRepo).execute('course-001')).course!;
+    };
+
+    it('curso convertido: DAILY, a sala de sempre, as vagas da sala e seats null', async () => {
+        const c = await detail({ sessions: [
+            session('s1', '2026-07-01T08:00', '2026-07-01T12:00'),
+            session('s2', '2026-07-02T08:00', '2026-07-02T12:00'),
+        ] });
+        expect(c.scheduleKind).toBe('DAILY');
+        expect(c.scheduleHours).toBe(8);
+        expect(c.location).toBe('Sala A');
+        expect(c.roomId).toBe('sala-a');
+        expect(c.seats).toBeNull();
+        expect(c.maxStudents).toBe(30);
+        expect(c.schedule[0]).toEqual({ id: 's1',
+            startTime: '2026-07-01T08:00:00.000Z',
+            endTime: '2026-07-01T12:00:00.000Z',
+            place: { kind: 'ROOM',
+                id: 'sala-a',
+                name: 'Sala A',
+                description: null } });
+    });
+
+    it('sala e sítio: BY_DAY e "Vários locais"; a descrição do sítio vem no horário', async () => {
+        const c = await detail({ seats: 12,
+            sessions: [
+                session('s1', '2026-07-01T08:00', '2026-07-01T12:00'),
+                session('s2', '2026-07-02T08:00', '2026-07-02T17:30', 'sitio'),
+            ] });
+        expect(c.scheduleKind).toBe('BY_DAY');
+        expect(c.scheduleHours).toBe(13.5);
+        expect(c.location).toBe('Vários locais');
+        expect(c.maxStudents).toBe(12);
+        expect(c.seats).toBe(12);
+        expect(c.schedule[1].place).toEqual({ kind: 'EXTERNAL',
+            ...sitio });
+    });
+
+    it('todo no sítio: o nome do lugar, sem sala principal', async () => {
+        const c = await detail({ roomId: null,
+            room: null,
+            seats: 15,
+            sessions: [session('s1', '2026-07-01T08:00', '2026-07-01T12:00', 'sitio')] });
+        expect(c.location).toBe('Sítio São João');
+        expect(c.roomId).toBeNull();
+        expect(c.maxStudents).toBe(15);
+    });
+
+    it('sem horário (dado antigo inválido): a sala principal e DAILY', async () => {
+        const c = await detail({ sessions: [] });
+        expect(c.location).toBe('Sala A');
+        expect(c.scheduleKind).toBe('DAILY');
+        expect(c.schedule).toEqual([]);
+    });
+});
