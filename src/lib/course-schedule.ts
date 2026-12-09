@@ -210,6 +210,13 @@ externalPlace: { name: string } | null
     return !!a.externalPlace && !!b.externalPlace && placeKey(a.externalPlace.name) === placeKey(b.externalPlace.name);
 }
 
+/** Dias do primeiro ao último horário, contando os dois (0 = nenhum horário). */
+export function spanDays(sessions: { startTime: Date }[]): number {
+    if (!sessions.length) return 0;
+    const days = sessions.map(s => Date.parse(`${wallDay(s.startTime)}T00:00:00.000Z`));
+    return Math.round((Math.max(...days) - Math.min(...days)) / DAY_MS) + 1;
+}
+
 /**
  * Valida a programação na ordem da decisão 008 (item 6.1) e calcula o plano.
  * Mensagem de erro pronta para o 400, ou o plano.
@@ -219,7 +226,11 @@ export function planSchedule(input: CourseSessionInput[], ctx: PlanContext): {
     plan?: SchedulePlan;
 } {
     if (input.length === 0) return { error: 'Adicione pelo menos um horário na programação.' };
-    if (input.length > MAX_SESSIONS) return { error: `A programação aceita até ${MAX_SESSIONS} horários.` };
+    // Os limites só barram o que cresce: um curso que já passa deles (convertido
+    // de um bloco longo) continua editável enquanto não aumentar.
+    if (input.length > MAX_SESSIONS && input.length > ctx.existing.length) {
+        return { error: `A programação aceita até ${MAX_SESSIONS} horários.` };
+    }
 
     // Formato da data e hora (decisão 004).
     for (const e of input) {
@@ -363,7 +374,8 @@ export function planSchedule(input: CourseSessionInput[], ctx: PlanContext): {
     const last = order.reduce((m, s) => (s.endTime.getTime() > m.endTime.getTime() ? s : m), order[0]);
     const firstDay = Date.parse(`${wallDay(first.startTime)}T00:00:00.000Z`);
     const lastDay = Date.parse(`${wallDay(order[order.length - 1].startTime)}T00:00:00.000Z`);
-    if (Math.round((lastDay - firstDay) / DAY_MS) + 1 > MAX_SCHEDULE_DAYS) {
+    const span = Math.round((lastDay - firstDay) / DAY_MS) + 1;
+    if (span > MAX_SCHEDULE_DAYS && span > spanDays(ctx.existing)) {
         return { error: 'A programação passa de um ano. Confira as datas.' };
     }
 

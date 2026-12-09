@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    spanDays,
     entriesFromBlock,
     mainRoomOf,
     normalizePlaceName,
@@ -261,6 +262,49 @@ describe('planSchedule: validações na ordem da decisão (item 6.1)', () => {
         // 366 dias contando os dois: ainda pode.
         expect(errorOf([entry('2028-01-01T08:00', '2028-01-01T12:00'), entry('2028-12-31T08:00', '2028-12-31T12:00')]))
             .toBeUndefined();
+    });
+});
+
+describe('planSchedule: os limites só barram o que cresce (curso grande já gravado)', () => {
+    // Um horário por dia a partir de 01/01/2026, 08:00–09:00, na sala.
+    const dayN = (n: number) => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10);
+    const big = (n: number): ExistingSession[] => Array.from({ length: n }, (_, i) => ({ id: `s${i}`,
+        startTime: w(`${dayN(i)}T08:00`),
+        endTime: w(`${dayN(i)}T09:00`),
+        roomId: SALA,
+        externalPlace: null }));
+    const asInput = (list: ExistingSession[]): CourseSessionInput[] => list.map(s => ({ id: s.id,
+        startTime: s.startTime.toISOString(),
+        endTime: s.endTime.toISOString(),
+        roomId: s.roomId }));
+
+    it('600 horários gravados (e 600 dias): editar sem crescer pode; com um a mais, não', () => {
+        const existing = big(600);
+        expect(errorOf(asInput(existing), ctx({ existing }))).toBeUndefined();
+        // Tirar um também pode.
+        expect(errorOf(asInput(existing.slice(1)), ctx({ existing }))).toBeUndefined();
+        const more = [...asInput(existing), entry(`${dayN(599)}T10:00`, `${dayN(599)}T11:00`)];
+        expect(errorOf(more, ctx({ existing }))).toBe('A programação aceita até 500 horários.');
+    });
+
+    it('período de 517 dias gravado: manter ou encurtar pode; aumentar, não', () => {
+        const existing = [big(1)[0], { ...big(1)[0],
+            id: 'fim',
+            startTime: w('2027-06-01T08:00'),
+            endTime: w('2027-06-01T09:00') }];
+        const withLast = (day: string) => [asInput(existing)[0], { id: 'fim',
+            startTime: iso(`${day}T08:00`),
+            endTime: iso(`${day}T09:00`),
+            roomId: SALA }];
+        expect(errorOf(withLast('2027-06-01'), ctx({ existing }))).toBeUndefined();
+        expect(errorOf(withLast('2027-05-01'), ctx({ existing }))).toBeUndefined();
+        expect(errorOf(withLast('2027-06-02'), ctx({ existing }))).toBe('A programação passa de um ano. Confira as datas.');
+    });
+
+    it('spanDays conta o primeiro e o último dia', () => {
+        expect(spanDays([])).toBe(0);
+        expect(spanDays(big(1))).toBe(1);
+        expect(spanDays(big(366))).toBe(366);
     });
 });
 
