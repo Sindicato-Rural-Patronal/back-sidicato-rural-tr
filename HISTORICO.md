@@ -2,6 +2,13 @@
 
 O que mudou e por quê. As regras que valem hoje estão no `CLAUDE.md`. Este arquivo serve para entender de onde veio uma regra ou um dado estranho no banco. As entradas mais novas ficam no topo.
 
+## 09/12/2026: SR-167, correções da ida 2 antes da subida
+
+- **Duas abas gravando o mesmo curso duplicavam horários.** O plano era montado com os horários lidos fora da transação: dois `PATCH` iguais acrescentando o mesmo horário criavam dois, e num local externo nem havia trava de sala. Agora a gravação trava primeiro a linha do curso (antes das salas e das vagas) e confere que os horários ativos são os que o plano leu; se outra tela gravou no meio, responde 409 pedindo para recarregar, sem gravar nada. A trava também pega o curso excluído no meio (404), e a exclusão passou a gravar a linha do curso primeiro, na mesma ordem.
+- **Limites só para o que cresce.** Os 500 horários e os 366 dias valiam para a lista inteira: um curso convertido acima deles não podia ser editado nem para trocar o nome. Agora só barram a lista que aumenta ou o período que fica maior.
+- **Mensagens.** O "E mais N horários com conflito" contava pares horário × ocupante; agora conta horários, e cada horário sai uma vez. A reserva mostra o horário até a meia-noite como "19:00–24:00".
+- **Remediação.** Ficou escrito no `CLAUDE.md` que uma remediação depois da ida 2 filtra pelos ids da consulta 6: a regra geral do passo (b) apagaria a programação dos cursos com sala e sítio.
+
 ## 09/12/2026: SR-163, programação dos cursos, ida 2 (decisão 008)
 
 - **O código passa a ler e gravar a programação.** `POST`/`PATCH /courses` aceitam `schedule` e `seats`; o curso é gravado pelo `saveWithSchedule`, numa transação que trava as salas (em ordem crescente, para duas gravações não se travarem em círculo) e depois as vagas, confere e grava o curso, os horários e as descrições dos lugares. `course.startTime`/`endTime`/`roomId` viram derivados (primeiro início, último término, sala do primeiro horário em sala), e por isso a lista do site, as abas, a inscrição e a exportação não mudaram.
