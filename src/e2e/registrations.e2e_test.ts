@@ -482,3 +482,165 @@ headers: bearer(readOnlyToken) });
         expect(await listRegistrations(courseId)).toHaveLength(1);
     });
 });
+
+// SR-157: a aba de inscrições do painel filtra só as confirmadas ou só as a
+// confirmar. O filtro nasce na API porque o painel pagina pelo servidor.
+describe('GET /admin/courses/:courseId/registrations?confirmed=', () => {
+    type Page = {
+        data: (RegistrationItem & { createdAt: string })[];
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+    };
+
+    let courseId: string;
+    /** Nomes na ordem de chegada, por situação. */
+    const CONFIRMADAS = ['F1 CONFIRMADA', 'F3 CONFIRMADA', 'F5 CONFIRMADA'];
+    const A_CONFIRMAR = ['F2 A CONFIRMAR', 'F4 A CONFIRMAR'];
+
+    const get = (query: string, auth: string | null = token) =>
+        app.inject({
+            method: 'GET',
+            url: `/admin/courses/${courseId}/registrations${query}`,
+            headers: auth ? bearer(auth) : {},
+        });
+
+    async function page(query: string): Promise<Page> {
+        const res = await get(query);
+        expect(res.statusCode, res.body).toBe(200);
+        return JSON.parse(res.body) as Page;
+    }
+
+    beforeAll(async () => {
+        courseId = await courseWithSeats(20);
+        // Datas fixas: a ordem de chegada não depende do relógio do teste.
+        const rows: [string, boolean, boolean][] = [
+            ['F1 CONFIRMADA', true, false],
+            ['F2 A CONFIRMAR', false, false],
+            ['F3 CONFIRMADA', true, false],
+            ['F4 A CONFIRMAR', false, false],
+            ['F5 CONFIRMADA', true, false],
+            // Canceladas (exclusão lógica): fora da lista com e sem filtro.
+            ['F6 CANCELADA CONFIRMADA', true, true],
+            ['F7 CANCELADA A CONFIRMAR', false, true],
+        ];
+        for (const [i, [name, confirmed, isDeleted]] of rows.entries()) {
+            const p = await person(name);
+            await prisma.courseUserRegistration.create({
+                data: {
+                    courseId,
+                    userDataId: p.id,
+                    confirmed,
+                    isDeleted,
+                    deletedAt: isDeleted ? new Date() : null,
+                    createdAt: new Date(Date.UTC(2032, 6, 1, 8, i)),
+                },
+            });
+        }
+    });
+
+    it('sem filtro: a resposta de sempre, com todas as ativas na ordem de chegada', async () => {
+        const res = await get('?limit=100');
+        expect(res.statusCode, res.body).toBe(200);
+        const body = JSON.parse(res.body) as Page;
+        expect(Object.keys(body).sort()).toEqual(['data', 'limit', 'page', 'total', 'totalPages']);
+        expect(body).toMatchObject({ total: 5,
+page: 1,
+limit: 100,
+totalPages: 1 });
+        expect(body.data.map(r => r.userData.name)).toEqual([
+            'F1 CONFIRMADA',
+            'F2 A CONFIRMAR',
+            'F3 CONFIRMADA',
+            'F4 A CONFIRMAR',
+            'F5 CONFIRMADA',
+        ]);
+        // Os campos de cada inscrição são os de antes: nada entra nem sai.
+        expect(Object.keys(body.data[0]).sort()).toEqual(
+            ['attended', 'confirmed', 'courseId', 'createdAt', 'ficha', 'id', 'userData', 'userDataId'],
+        );
+
+        // Vazio vale como ausente: o mesmo corpo, letra por letra.
+        const empty = await get('?limit=100&confirmed=');
+        expect(empty.statusCode, empty.body).toBe(200);
+        expect(empty.body).toBe(res.body);
+    });
+
+    it('confirmed=true: só as confirmadas, com total e páginas delas', async () => {
+        const all = await page('?confirmed=true&limit=100');
+        expect(all.data.map(r => r.userData.name)).toEqual(CONFIRMADAS);
+        expect(all.data.every(r => r.confirmed)).toBe(true);
+        expect(all).toMatchObject({ total: 3,
+totalPages: 1 });
+
+        const first = await page('?confirmed=true&limit=2&page=1');
+        const second = await page('?confirmed=true&limit=2&page=2');
+        expect(first).toMatchObject({ total: 3,
+page: 1,
+limit: 2,
+totalPages: 2 });
+        expect(second).toMatchObject({ total: 3,
+page: 2,
+limit: 2,
+totalPages: 2 });
+        expect([...first.data, ...second.data].map(r => r.userData.name)).toEqual(CONFIRMADAS);
+    });
+
+    it('confirmed=false: só as a confirmar, com total e páginas delas', async () => {
+        const all = await page('?confirmed=false&limit=100');
+        expect(all.data.map(r => r.userData.name)).toEqual(A_CONFIRMAR);
+        expect(all.data.every(r => r.confirmed === false)).toBe(true);
+        expect(all).toMatchObject({ total: 2,
+totalPages: 1 });
+
+        const first = await page('?confirmed=false&limit=1');
+        expect(first).toMatchObject({ total: 2,
+page: 1,
+limit: 1,
+totalPages: 2 });
+        expect(first.data.map(r => r.userData.name)).toEqual(['F2 A CONFIRMAR']);
+    });
+
+    it('confirmar uma inscrição a passa de uma lista para a outra', async () => {
+        const other = await courseWithSeats(5);
+        const { registrationId } = JSON.parse((await byCpf(other, (await person('F8 MUDA DE LISTA')).cpf)).body) as { registrationId: string };
+        const names = async (q: string) => {
+            const res = await app.inject({ method: 'GET',
+url: `/admin/courses/${other}/registrations${q}`,
+headers: bearer(token) });
+            return (JSON.parse(res.body) as Page).data.map(r => r.userData.name);
+        };
+        expect(await names('?confirmed=false')).toEqual(['F8 MUDA DE LISTA']);
+        expect(await names('?confirmed=true')).toEqual([]);
+
+        await app.inject({ method: 'PATCH',
+url: `/admin/registrations/${registrationId}/confirm`,
+headers: bearer(token),
+payload: { confirmed: true } });
+        expect(await names('?confirmed=false')).toEqual([]);
+        expect(await names('?confirmed=true')).toEqual(['F8 MUDA DE LISTA']);
+    });
+
+    it('valor inválido → 400 "Parâmetro inválido: confirmed"', async () => {
+        for (const value of ['talvez', 'TRUE', '1', 'sim']) {
+            const res = await get(`?confirmed=${value}`);
+            expect(res.statusCode, res.body).toBe(400);
+            expect(res.json()).toEqual({ error: 'Parâmetro inválido: confirmed' });
+        }
+    });
+
+    it('só com READ_COURSE também filtra', async () => {
+        const res = await get('?confirmed=false', readOnlyToken);
+        expect(res.statusCode, res.body).toBe(200);
+        expect((JSON.parse(res.body) as Page).total).toBe(2);
+    });
+
+    it('sem login → 401, antes de conferir o valor', async () => {
+        for (const query of ['', '?confirmed=true', '?confirmed=false', '?confirmed=talvez']) {
+            const res = await get(query, null);
+            expect(res.statusCode, res.body).toBe(401);
+            expect(res.json()).toEqual({ error: 'Unauthorized' });
+        }
+    });
+});
