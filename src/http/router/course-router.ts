@@ -28,6 +28,9 @@ import { createInstructorAdapter } from '../../adapter/database/instructor-adapt
 import { downloadImage } from '../../lib/download-image.js';
 import { errorResponse, paginationQuerystring, pagedResponse } from '../lib/swagger-schemas.js';
 import { publicRoute, requires } from '../lib/route-auth.js';
+import { errorToStatus } from '../lib/require-permission.js';
+import { createExternalPlaceAdapter } from '../../adapter/database/external-place-adapter.js';
+import { ListExternalPlacesUseCase } from '../../usecase/list-external-places.js';
 
 const courseDetailProperties = {
     id: { type: 'string',
@@ -40,7 +43,16 @@ example: 'Manejo de Pastagem' },
     description: { type: 'string',
 example: 'Técnicas modernas de manejo de pastagem para bovinos.' },
     maxStudents: { type: 'integer',
+description: 'As vagas que valem: `seats` ou, sem ele, a capacidade da sala principal (decisão 008, item 6.8)',
 example: 30 },
+    seats: { type: 'integer',
+nullable: true,
+description: 'Vagas do próprio curso; null = capacidade da sala principal',
+example: null },
+    roomId: { type: 'string',
+nullable: true,
+description: 'Sala principal (a do primeiro horário em sala); null = curso sem horário em sala',
+example: '550e8400-e29b-41d4-a716-446655440010' },
     minStudents: { type: 'integer',
 example: 5 },
     enrolled: { type: 'integer',
@@ -63,13 +75,50 @@ example: '2026-08-10' },
     endDate: { type: 'string',
 example: '2026-08-12' },
     startTime: { type: 'string',
-example: '2026-08-10T09:00:00-03:00' },
+description: 'HH:MM do início do primeiro horário (hora de Brasília)',
+example: '09:00' },
     endTime: { type: 'string',
-example: '2026-08-12T17:00:00-03:00' },
+description: 'HH:MM do término do último horário (hora de Brasília; "00:00" = meia-noite)',
+example: '17:00' },
     workloadHours: { type: 'integer',
 example: 16 },
     location: { type: 'string',
-example: 'Sala A — Sede do Sindicato' },
+description: 'O lugar de todos os horários; `Vários locais` quando há mais de um; sem horário, a sala principal',
+example: 'AUDITORIO' },
+    scheduleKind: { type: 'string',
+enum: ['DAILY', 'CONTINUOUS', 'BY_DAY'],
+description: 'DAILY e CONTINUOUS: o resumo (período, horário, local) diz a verdade. BY_DAY: mostrar a lista dia a dia',
+example: 'DAILY' },
+    scheduleHours: { type: 'number',
+description: 'Soma dos horários em horas, uma casa decimal',
+example: 16 },
+    schedule: {
+        type: 'array',
+        description: 'Horários ativos, por início. Hora de Brasília escrita com Z (decisão 004)',
+        items: {
+            type: 'object',
+            properties: {
+                id: { type: 'string' },
+                startTime: { type: 'string',
+example: '2026-08-10T09:00:00.000Z' },
+                endTime: { type: 'string',
+example: '2026-08-10T17:00:00.000Z' },
+                place: {
+                    type: 'object',
+                    properties: {
+                        kind: { type: 'string',
+enum: ['ROOM', 'EXTERNAL'] },
+                        id: { type: 'string' },
+                        name: { type: 'string',
+example: 'AUDITORIO' },
+                        description: { type: 'string',
+nullable: true,
+description: 'Só no local externo (texto livre, aparece no site); null na sala' },
+                    },
+                },
+            },
+        },
+    },
     instructorName: { type: 'string',
 example: 'Dr. Carlos Mendes' },
     instructors: {
@@ -131,14 +180,94 @@ example: 'EVT-2026-042' },
     },
 };
 
+/** Um horário da programação no corpo do POST e do PATCH (decisão 008, item 6.1). */
+const sessionInput = {
+    type: 'object',
+    required: ['startTime', 'endTime'],
+    properties: {
+        id: { type: 'string',
+nullable: true,
+description: 'Só no PATCH: horário que já existe (mantém o id). Sem id = novo' },
+        startTime: { type: 'string',
+description: 'Hora de Brasília escrita com Z (decisão 004); com fuso é recusado',
+example: '2026-08-10T09:00:00.000Z' },
+        endTime: { type: 'string',
+description: 'No mesmo dia; meia-noite = 00:00 do dia seguinte',
+example: '2026-08-10T17:00:00.000Z' },
+        roomId: { type: 'string',
+nullable: true,
+description: 'Sala do Sindicato, ou...' },
+        externalPlace: {
+            type: 'object',
+            nullable: true,
+            description: '...local externo. Procurado pelo nome (sem acento nem maiúscula); não achou, é criado. Descrição com texto substitui a do lugar; vazia ou ausente não apaga',
+            required: ['name'],
+            properties: {
+                name: { type: 'string',
+example: 'Sítio São João' },
+                description: { type: 'string',
+nullable: true,
+example: 'Estrada da Lagoa, km 4, porteira azul.' },
+            },
+        },
+    },
+};
+
+const scheduleBody = {
+    type: 'array',
+    items: sessionInput,
+    description: 'A programação inteira (até 500 horários). No PATCH: horário com id é atualizado, sem id é criado, e o que não veio é excluído',
+};
+
+const seatsBody = {
+    type: 'number',
+    nullable: true,
+    description: 'Vagas do curso, inteiro de 1 a 10.000. null/ausente = capacidade da sala principal; obrigatório no curso sem horário em sala. No PATCH, null volta para a capacidade da sala',
+    example: 25,
+};
+
+/** Erro de gravação do curso: `conflicts` só no conflito de sala (decisão 008, item 5). */
+const courseWriteError = {
+    type: 'object',
+    properties: {
+        error: { type: 'string' },
+        conflicts: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    index: { type: 'integer',
+description: 'Posição do horário no `schedule` enviado' },
+                    startTime: { type: 'string' },
+                    endTime: { type: 'string' },
+                    roomId: { type: 'string' },
+                    roomName: { type: 'string' },
+                    occupant: {
+                        type: 'object',
+                        properties: {
+                            kind: { type: 'string',
+enum: ['COURSE', 'EVENT', 'MEETING'] },
+                            id: { type: 'string' },
+                            title: { type: 'string' },
+                            startTime: { type: 'string' },
+                            endTime: { type: 'string' },
+                        },
+                    },
+                },
+            },
+        },
+    },
+};
+
 export async function courseRouter(fastify: FastifyInstance, prisma: PrismaClient) {
     const courseRepository = createCourseAdapter(prisma);
     const roomRepository = createRoomAdapter(prisma);
+    const externalPlaceRepository = createExternalPlaceAdapter(prisma);
     const storage = createStorageAdapter();
 
     const uploadBannerUseCase = new UploadCourseBannerUseCase(storage, courseRepository);
     const createCourseController = new CreateCourseController(
-        new CreateCourseUseCase(courseRepository, roomRepository),
+        new CreateCourseUseCase(courseRepository, roomRepository, externalPlaceRepository),
         new CopyCourseExtrasUseCase(
             courseRepository,
             createInstructorAdapter(prisma),
@@ -159,7 +288,7 @@ export async function courseRouter(fastify: FastifyInstance, prisma: PrismaClien
         new ListAllCoursesUseCase(courseRepository),
     );
     const updateCourseController = new UpdateCourseController(
-        new UpdateCourseUseCase(courseRepository, roomRepository),
+        new UpdateCourseUseCase(courseRepository, roomRepository, externalPlaceRepository),
     );
     const deleteCourseController = new DeleteCourseController(
         new DeleteCourseUseCase(courseRepository),
@@ -172,6 +301,61 @@ export async function courseRouter(fastify: FastifyInstance, prisma: PrismaClien
     );
     const getAdminCourseDetailController = new GetAdminCourseDetailController(
         new GetAdminCourseDetailUseCase(courseRepository),
+    );
+    const listExternalPlaces = new ListExternalPlacesUseCase(externalPlaceRepository);
+
+    // Sugestões de local externo do formulário do curso (decisão 008, item 6.5).
+    fastify.get(
+        '/admin/external-places',
+        {
+            config: { auth: requires('READ_COURSE') },
+            schema: {
+                tags: ['Admin — Courses'],
+                summary: 'Locais externos em uso (sugestões do formulário do curso)',
+                description: 'Lugares com pelo menos um horário ativo de curso não excluído, do uso mais recente (`lastUsedAt`, o maior início de horário) para o mais antigo. `search` compara sem acento nem maiúscula com o nome; vazio = os mais recentes. `limit` de 1 a 20 (padrão 10); fora disso → 400 "O limite vai de 1 a 20.".',
+                querystring: {
+                    type: 'object',
+                    properties: {
+                        search: { type: 'string',
+description: 'Parte do nome' },
+                        limit: { type: 'integer',
+description: 'De 1 a 20, padrão 10' },
+                    },
+                },
+                response: {
+                    200: {
+                        type: 'array',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                id: { type: 'string' },
+                                name: { type: 'string',
+example: 'Sítio São João' },
+                                description: { type: 'string',
+nullable: true },
+                                courseCount: { type: 'integer' },
+                                lastUsedAt: { type: 'string',
+description: 'Hora de parede (decisão 004)',
+example: '2026-10-06T08:00:00.000Z' },
+                            },
+                        },
+                    },
+                    400: errorResponse,
+                    401: errorResponse,
+                    403: errorResponse,
+                },
+            },
+        },
+        async (req: FastifyRequest<{
+ Querystring: {
+ search?: string;
+limit?: number 
+} 
+}>, res: FastifyReply) => {
+            const r = await listExternalPlaces.execute(req.query ?? {});
+            if (r.error) return res.status(errorToStatus(r.error)).send({ error: r.error.message });
+            return res.status(200).send(r.places);
+        },
     );
 
     fastify.get(
@@ -331,7 +515,8 @@ description: 'Cursos que já terminaram: no fim da lista (include) ou fora dela 
 **Business rules:**
 - Returns **any** status (\`PUBLIC\`, \`PRIVATE\`, \`UNPUBLISHED\`) — ideal for detail pages with direct links
 - The \`status\` field indicates visibility: \`PUBLIC\` appears in listings, others only via direct URL
-- \`maxStudents\` = room capacity; \`enrolled\` = current number of registrations
+- \`maxStudents\` = as vagas que valem (\`seats\` ou a capacidade da sala principal); \`enrolled\` = current number of registrations
+- \`schedule\` traz os horários (com a descrição do local externo, que é pública); \`scheduleKind\` diz se o resumo vale (DAILY, CONTINUOUS) ou se a lista dia a dia deve aparecer (BY_DAY)
 - Returns 404 if the course does not exist`,
                 params: {
                     type: 'object',
@@ -358,16 +543,18 @@ properties: courseDetailProperties },
                 summary: 'Create course',
                 description: `Creates a new course. Requires JWT token with \`CREATE_COURSE\` permission.
 
-**Business rules:**
-- \`roomId\` must be the ID of an existing room (from \`GET /rooms\`) — a course requires a room
-- **Maximum enrollment capacity** is automatically inherited from \`room.maxCapacity\`; it is not set on the course
-- **Scheduling conflict:** if the room already has another course whose period overlaps (\`startTime\`–\`endTime\`), creation is rejected with 400
+**Programação (decisão 008):**
+- \`schedule\`: os horários do curso, cada um num dia, numa sala (\`roomId\`) **ou** num local externo (\`externalPlace\`). Com ele, \`roomId\`, \`startTime\` e \`endTime\` do corpo são ignorados e calculados dos horários (sala principal = a do primeiro horário em sala), e \`workloadHours\` ausente vira a soma dos horários, arredondada.
+- Sem \`schedule\`, vale o corpo antigo (\`roomId\`, \`startTime\`, \`endTime\`), e os horários saem do bloco pela regra da conversão (um por dia).
+- Nenhum dos dois → 400 "Informe a programação do curso."; as outras validações, na ordem da decisão 008, item 6.1.
+- **Conflito de sala** (só horário em sala; local externo não confere): 400 com a mensagem do primeiro (até três) e \`conflicts\` com todos, cada um com o \`index\` do horário.
+- **Vagas:** \`seats\` (1 a 10.000); vazio = capacidade da sala principal; obrigatório quando nenhum horário é em sala.
+- Horários em hora de Brasília escrita com Z (decisão 004); com fuso é recusado.
 - \`status\` controls visibility:
   - \`UNPUBLISHED\` (default) — draft, does not appear in listings
   - \`PRIVATE\` — accessible via direct link, not in the public listing
   - \`PUBLIC\` — appears in \`GET /courses\`
-- \`startTime\` and \`endTime\` are ISO 8601 with timezone (e.g. \`2025-08-10T09:00:00-03:00\`)
-- \`registrationDeadline\` optional — enrollment cutoff date (also ISO 8601)
+- \`registrationDeadline\` optional — enrollment cutoff (hora de Brasília escrita com Z, decisão 004)
 - \`price\` in BRL (float); \`workloadHours\` in whole hours
 
 **Duplicar curso (opcional):**
@@ -376,7 +563,7 @@ properties: courseDetailProperties },
 - A galeria não é copiada; se a cópia falhar o curso continua criado`,
                 body: {
                     type: 'object',
-                    required: ['name', 'description', 'roomId', 'startTime', 'endTime'],
+                    required: ['name', 'description'],
                     properties: {
                         name: { type: 'string',
 example: 'Manejo de Pastagem' },
@@ -390,10 +577,12 @@ enum: ['PUBLIC', 'PRIVATE', 'UNPUBLISHED', 'IN_PROGRESS', 'COMPLETED'],
 example: 'UNPUBLISHED' },
                         startTime: { type: 'string',
 format: 'date-time',
-example: '2026-08-10T09:00:00-03:00' },
+description: 'Hora de Brasília escrita com Z (decisão 004); com fuso é recusado. Ignorado com `schedule`',
+example: '2026-08-10T09:00:00.000Z' },
                         endTime: { type: 'string',
 format: 'date-time',
-example: '2026-08-12T17:00:00-03:00' },
+description: 'Hora de Brasília escrita com Z (decisão 004); com fuso é recusado. Ignorado com `schedule`',
+example: '2026-08-12T17:00:00.000Z' },
                         price: { type: 'number',
 minimum: 0,
 example: 150.00 },
@@ -402,7 +591,8 @@ minimum: 0,
 example: 16 },
                         registrationDeadline: { type: 'string',
 format: 'date-time',
-example: '2026-08-05T23:59:00-03:00' },
+description: 'Hora de Brasília escrita com Z (decisão 004); com fuso é recusado',
+example: '2026-08-05T23:59:00.000Z' },
                         observations: { type: 'string',
 example: 'Trazer botas e protetor solar.' },
                         eventNumber: { type: 'string',
@@ -410,6 +600,8 @@ example: 'EVT-2026-042' },
                         minStudents: { type: 'integer',
 minimum: 0,
 example: 5 },
+                        schedule: scheduleBody,
+                        seats: seatsBody,
                         copyCoverFromCourseId: { type: 'string' },
                         copyInstructorsFromCourseId: { type: 'string' },
                         instructorAssignmentIds: { type: 'array',
@@ -425,7 +617,7 @@ items: { type: 'string' } },
                             instructorsCopied: { type: 'integer' },
                         },
                     },
-                    400: errorResponse,
+                    400: courseWriteError,
                     401: errorResponse,
                     403: errorResponse,
                 },
@@ -484,8 +676,11 @@ nullable: true } } },
 **Business rules:**
 - All fields are optional — only the fields sent are updated
 - Para limpar um campo, mande \`null\` (texto vazio também vale nos de texto): \`registrationDeadline\`, \`observations\` e \`eventNumber\` ficam sem valor; \`price\`, \`workloadHours\`, \`minStudents\`, \`preEnrolled\` e \`waitlist\` voltam a 0 (colunas sem null)
-- If \`roomId\` is changed, the room must exist and be available for the period
-- If \`startTime\` or \`endTime\` is changed, room availability is re-validated
+- **Programação (decisão 008):** \`schedule\` é a lista inteira: horário com \`id\` do curso é atualizado, sem \`id\` é criado, e o horário ativo que não veio é excluído. Só os novos ou mudados passam pela checagem de sala; conflito → **409** com \`conflicts\`. Sem \`schedule\`, a programação não muda.
+- **Duas gravações do mesmo curso** (duas abas) passam uma de cada vez: se a programação mudou depois que esta gravação a leu → **409** "A programação deste curso foi alterada em outra tela enquanto você editava. Recarregue a página (F5) e confira os horários antes de salvar de novo.", sem gravar nada. Curso excluído no meio → 404.
+- **Corpo antigo** (\`roomId\`, \`startTime\`, \`endTime\`, sem \`schedule\`): iguais aos do curso → nada muda; diferentes num curso DAILY ou CONTINUOUS → a programação é refeita pelo bloco; num curso BY_DAY → 409 "Este curso tem programação por dia. Recarregue a página (Ctrl+F5) para editar a programação."
+- \`seats\`: número de 1 a 10.000; \`null\` volta para a capacidade da sala principal; ausente não muda. As vagas que valem não podem ficar abaixo das inscrições ativas (400).
+- \`workloadHours\` não é recalculado pela programação.
 - The \`status\` field controls course visibility`,
                 params: {
                     type: 'object',
@@ -507,10 +702,12 @@ enum: ['PUBLIC', 'PRIVATE', 'UNPUBLISHED', 'IN_PROGRESS', 'COMPLETED'],
 example: 'PUBLIC' },
                         startTime: { type: 'string',
 format: 'date-time',
-example: '2026-08-10T09:00:00-03:00' },
+description: 'Hora de Brasília escrita com Z (decisão 004); com fuso é recusado. Ignorado com `schedule`',
+example: '2026-08-10T09:00:00.000Z' },
                         endTime: { type: 'string',
 format: 'date-time',
-example: '2026-08-12T17:00:00-03:00' },
+description: 'Hora de Brasília escrita com Z (decisão 004); com fuso é recusado. Ignorado com `schedule`',
+example: '2026-08-12T17:00:00.000Z' },
                         price: { type: 'number',
 nullable: true,
 minimum: 0,
@@ -525,7 +722,8 @@ example: 16 },
                             type: 'string',
                             format: 'date-time',
                             nullable: true,
-                            example: '2026-08-05T23:59:00-03:00',
+                            description: 'Hora de Brasília escrita com Z (decisão 004); com fuso é recusado',
+                            example: '2026-08-05T23:59:00.000Z',
                         },
                         observations: { type: 'string',
 nullable: true,
@@ -548,6 +746,8 @@ example: 0 },
 nullable: true,
 minimum: 0,
 example: 0 },
+                        schedule: scheduleBody,
+                        seats: seatsBody,
                     },
                 },
                 response: {
@@ -557,6 +757,7 @@ properties: { message: { type: 'string' } } },
                     401: errorResponse,
                     403: errorResponse,
                     404: errorResponse,
+                    409: courseWriteError,
                 },
             },
         },

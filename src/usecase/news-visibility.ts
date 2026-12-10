@@ -4,13 +4,8 @@
 
 import type { NewsListFilters, NewsStatus } from '../ports/external/news-repository.js';
 
-// Brasília é UTC-3 fixo (sem horário de verão desde 2019).
-const BRASILIA_OFFSET_MS = 3 * 60 * 60 * 1000;
-
-/** "Agora" no mesmo formato dos horários gravados (relógio de Brasília com Z). */
-export function nowWallClock(now: Date = new Date()): Date {
-    return new Date(now.getTime() - BRASILIA_OFFSET_MS);
-}
+/** "Agora" no mesmo formato dos horários gravados (relógio de Brasília com Z, decisão 004). */
+export { nowWallClock } from '../lib/brasilia-time.js';
 
 /** Agendada para depois: continua fora do site até o horário chegar. */
 export function isScheduled(publishAt: Date | null | undefined, at: Date): boolean {

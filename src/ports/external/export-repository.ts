@@ -186,10 +186,13 @@ export type CourseExportRow = {
     waitlist: number;
     observations: string | null;
     createdAt: Date;
+    /** Vagas do próprio curso (decisão 008); null = capacidade da sala principal. */
+    seats: number | null;
+    /** Sala principal; null = curso sem horário em sala. */
     room: {
  name: string;
 maxCapacity: number 
-};
+} | null;
     instructors: {
  title: string | null;
 instructor: { userData: { name: string } } 

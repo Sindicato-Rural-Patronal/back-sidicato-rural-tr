@@ -5,7 +5,7 @@ import { createCourseAdapter } from '../adapter/database/course-adapter.js';
 import { createUserDataAdapter } from '../adapter/database/user-data.js';
 import { createAddressAdapter } from '../adapter/database/address-adapter.js';
 import { createPropertyAdapter } from '../adapter/database/property-adapter.js';
-import { createRegistrationAdapter, lockCourseSeats } from '../adapter/database/registration-adapter.js';
+import { createRegistrationAdapter, lockCourseSeats, readCourseSeats } from '../adapter/database/registration-adapter.js';
 import { ValidationError } from '../errors/validation.js';
 import { CourseNotFoundError } from '../errors/not-found.js';
 import {
@@ -114,8 +114,7 @@ cpf,
 rg,
 birthDate,
 address,
-hasAddress,
-maxCapacity: course.room.maxCapacity });
+hasAddress });
                 // Depois do commit: evento de uma inscrição que existe de fato.
                 await publishSafely(this.notifications, courseRegistrationEvent({
                     courseId,
@@ -147,13 +146,12 @@ userDataId: result.userDataId };
         birthDate?: Date;
         address?: z.infer<typeof schema>['address'];
         hasAddress: boolean;
-        maxCapacity: number;
     }): Promise<{
  registrationId: string;
 userDataId: string;
 personName: string 
 }> {
-        const { courseId, name, phone, email, cpf, rg, birthDate, address, hasAddress, maxCapacity } = input;
+        const { courseId, name, phone, email, cpf, rg, birthDate, address, hasAddress } = input;
         return this.prisma.$transaction(async (tx: unknown) => {
             const t = tx as PrismaClient;
             // Primeiro a trava: em READ COMMITTED, tudo o que vem depois enxerga
@@ -204,8 +202,9 @@ personName: string
             const existing = await registrationRepo.findByUserDataAndCourse(userData.id, courseId);
             if (existing) throw new CourseRegistrationAlreadyExistsError();
 
-            // Capacidade conferida com as vagas travadas → sem corrida TOCTOU
-            // com inscrições concorrentes.
+            // Vagas lidas e conferidas com a trava → sem corrida TOCTOU com
+            // inscrições nem com a edição do curso que muda as vagas.
+            const maxCapacity = await readCourseSeats(t, courseId);
             const activeCount = await t.courseUserRegistration.count({
                 where: { courseId,
 isDeleted: false },

@@ -453,6 +453,8 @@ valor: 'Gestão da Propriedade Rural' },
 valor: 'Sim' },
             ]);
         } finally {
+            // Horários antes do curso (FK Restrict), caso o curso ganhe programação.
+            await prisma.courseSession.deleteMany({ where: { courseId: vazio.id } });
             await prisma.course.delete({ where: { id: vazio.id } });
         }
     });

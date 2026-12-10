@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     checkCourseAcceptsRegistration,
     CourseEndedError,
+    courseSeats,
     deadlineTime,
     hasCourseEnded,
     isRegistrationDeadlinePassed,
@@ -119,5 +120,31 @@ describe('demais regras', () => {
     it('curso lotado', () => {
         const c = course({ _count: { courseUserRegistration: 10 } } as Partial<CourseWithDetails>);
         expect(checkCourseAcceptsRegistration(c, deadlineDayLate)).toBeInstanceOf(CourseFullError);
+    });
+});
+
+describe('vagas do curso (decisão 008, item 6.8)', () => {
+    it('com vagas próprias, valem as vagas do curso', () => {
+        expect(courseSeats({ seats: 3,
+            room: { maxCapacity: 30 } })).toBe(3);
+    });
+
+    it('sem vagas próprias, vale a capacidade da sala principal, como sempre', () => {
+        expect(courseSeats({ seats: null,
+            room: { maxCapacity: 30 } })).toBe(30);
+    });
+
+    it('curso sem sala usa as vagas próprias', () => {
+        expect(courseSeats({ seats: 15,
+            room: null })).toBe(15);
+    });
+
+    it('a lotação da inscrição usa as vagas do curso, não a sala', () => {
+        const lotado = course({ seats: 3,
+            _count: { courseUserRegistration: 3 } });
+        expect(checkCourseAcceptsRegistration(lotado, deadlineDayLate)).toBeInstanceOf(CourseFullError);
+        const comVaga = course({ seats: 3,
+            _count: { courseUserRegistration: 2 } });
+        expect(checkCourseAcceptsRegistration(comVaga, deadlineDayLate)).toBeNull();
     });
 });

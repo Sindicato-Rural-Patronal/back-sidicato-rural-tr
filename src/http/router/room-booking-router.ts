@@ -51,10 +51,15 @@ const scheduleObject = {
     type: 'object',
     properties: {
         kind: str,
+        // Em curso, o id do curso (um item por horário: o mesmo id se repete).
         id: str,
+        // Só em curso: o horário da programação (decisão 008); null na reserva.
+        sessionId: nstr,
         title: str,
-        roomId: str,
-        roomName: str,
+        // null no horário em local externo (só com includeExternal).
+        roomId: nstr,
+        roomName: nstr,
+        placeName: nstr,
         startTime: str,
         endTime: str,
         status: nstr,
@@ -169,12 +174,16 @@ items: bookingObject },
             config: { auth: requires('READ_COURSE') },
             schema: {
                 tags,
-                summary: 'Agenda das salas (cursos + reservas)',
-                description: `Cursos não excluídos de **qualquer status** (inclusive UNPUBLISHED e COMPLETED; \`status\` vem preenchido) e reservas que sobrepõem o período, por início. É o que o calendário do Painel Geral consome — não é preciso paginar \`/admin/courses\`.
+                summary: 'Agenda das salas (horários de curso + reservas)',
+                description: `Horários de curso (decisão 008: **um item por horário**, \`id\` = o curso e \`sessionId\` = o horário) de cursos não excluídos de **qualquer status** (inclusive UNPUBLISHED e COMPLETED; \`status\` vem preenchido), e reservas que sobrepõem o período, por início. É o que o calendário do Painel Geral consome — não é preciso paginar \`/admin/courses\`.
 
-Em \`kind: COURSE\` também vêm \`enrolled\`, \`maxStudents\` (capacidade da sala), \`registrationDeadline\` (dia, AAAA-MM-DD) e \`registrationDeadlineTime\` ("HH:MM" ou null = dia inteiro); em evento/reunião os quatro são null. ${timeNote}`,
+Sem \`includeExternal\`, só os horários em sala. Com \`includeExternal=true\` (e sem \`roomId\`), também os horários em local externo, com \`roomId\`/\`roomName\` null e o nome do lugar em \`placeName\`. Com \`roomId\`, só os daquela sala.
+
+Em \`kind: COURSE\` também vêm \`enrolled\`, \`maxStudents\` (as vagas que valem: \`seats\` ou a capacidade da sala principal), \`registrationDeadline\` (dia, AAAA-MM-DD) e \`registrationDeadlineTime\` ("HH:MM" ou null = dia inteiro); em evento/reunião os quatro são null, e \`sessionId\`/\`placeName\` também. ${timeNote}`,
                 querystring: { type: 'object',
-properties: rangeQuery },
+properties: { ...rangeQuery,
+includeExternal: { type: 'boolean',
+description: 'true = inclui os horários em local externo (ignorado com roomId)' } } },
                 response: { 200: { type: 'array',
 items: scheduleObject },
 ...errs },

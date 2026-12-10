@@ -317,7 +317,10 @@ describe('cursos respeitam as reservas', () => {
             },
         });
         expect(res.statusCode, res.body).toBe(400);
-        expect(json<{ error: string }>(res.body).error).toBe('Sala ocupada: Reunião "Reunião da diretoria" em 05/10 12:00–14:00');
+        // Texto da programação (decisão 008, item 5), com o horário do curso e o da reserva.
+        expect(json<{ error: string }>(res.body).error).toBe(
+            'No dia 05/10, das 13:00 às 17:00, a sala AUDITORIO está ocupada: Reunião "Reunião da diretoria" (05/10, 12:00–14:00).',
+        );
     });
 
     it('editar o próprio curso sem mudar horário continua podendo; mover para cima da reserva → 409', async () => {

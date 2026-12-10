@@ -25,6 +25,11 @@ maxCapacity: number
 ...ATIVA } });
     }
 
+    findByIds(ids: string[]): Promise<roomModel[]> {
+        if (!ids.length) return Promise.resolve([]);
+        return this.prisma.room.findMany({ where: { id: { in: ids } } });
+    }
+
     findByName(name: string): Promise<roomModel | null> {
         return this.prisma.room.findFirst({ where: { name,
 ...ATIVA } });
@@ -53,9 +58,9 @@ maxCapacity: number
 data });
     }
 
-    // Soft-delete: o curso antigo continua apontando para a sala (a FK
-    // course.roomId é obrigatória), então o histórico e a agenda de anos
-    // atrás continuam inteiros — a sala só some das listas.
+    // Soft-delete: o curso antigo e os horários continuam apontando para a
+    // sala, então o histórico e a agenda de anos atrás continuam inteiros — a
+    // sala só some das listas.
     async delete(id: string): Promise<boolean> {
         const { count } = await this.prisma.room.updateMany({
             where: { id,
@@ -70,9 +75,15 @@ deletedAt: new Date() },
     // terminaram, e os excluídos, não — é justamente por eles que a sala
     // ficava presa para sempre.
     countFutureCourses(roomId: string, from: Date): Promise<number> {
-        return this.prisma.course.count({ where: { roomId,
-isDeleted: false,
-endTime: { gte: from } } });
+        return this.prisma.course.count({
+            where: {
+                isDeleted: false,
+                endTime: { gte: from },
+                // Sala principal, ou um horário da programação na sala (decisão 008).
+                OR: [{ roomId }, { sessions: { some: { roomId,
+                    isDeleted: false } } }],
+            },
+        });
     }
 
     // Reservas passadas ou excluídas também não impedem.

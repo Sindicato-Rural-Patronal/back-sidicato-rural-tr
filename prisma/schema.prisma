@@ -197,8 +197,13 @@ model course {
   preEnrolled          Int          @default(0)
   waitlist             Int          @default(0)
 
-  room    room   @relation(fields: [roomId], references: [id])
-  roomId  String
+  /// Vagas do curso (decisão 008). null = capacidade da sala principal (room.maxCapacity), como sempre foi.
+  seats   Int?
+  /// Sala principal (decisão 008): a sala do primeiro horário em sala, derivada da programação
+  /// pela API. null = curso sem horário em sala (aí `seats` é obrigatório, CHECK course_seats_or_room).
+  /// Não ocupa a sala: quem ocupa são os horários (CourseSession).
+  room    room?   @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  roomId  String?
 
   isDeleted Boolean   @default(false)
   deletedAt DateTime?
@@ -206,6 +211,9 @@ model course {
   photos                 CoursePhoto[]
   courseUserRegistration courseUserRegistration[]
   instructors            CourseInstructor[]
+  // Programação do curso (decisão 008): os horários. startTime/endTime/roomId
+  // acima são derivados deles, na mesma transação que os grava.
+  sessions               CourseSession[]
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 }
@@ -228,6 +236,7 @@ model room {
   maxCapacity Int
   courses     course[]
   bookings    RoomBooking[]
+  sessions    CourseSession[]
 
   // Excluir uma sala é soft-delete: os cursos antigos continuam apontando para
   // ela (a FK é obrigatória) e a sala some das listas. O nome é unico entre as
@@ -282,6 +291,53 @@ model RoomBooking {
   @@index([roomId, startTime])
   @@index([seriesId])
   @@index([publicOnSite, startTime])
+}
+
+// Programação dos cursos (decisão 008, migration 20261209160000_course_sessions).
+// Na migration, e não aqui (o `migrate diff` não enxerga CHECK):
+//   CourseSession_time_order  "endTime" > "startTime";
+//   CourseSession_same_day    termina no dia em que começa, no máximo à meia-noite seguinte;
+//   CourseSession_one_place   exatamente um lugar: roomId ou externalPlaceId.
+// As FKs são Restrict: excluir é soft-delete, nenhum DELETE apaga horário em cascata.
+/// Um horário da programação do curso (decisão 008): um dia, início, término e um lugar.
+model CourseSession {
+  id              String         @id @default(uuid())
+  course          course         @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  courseId        String
+  /// hora de parede (decisão 004). Termina no mesmo dia; no máximo à meia-noite seguinte.
+  startTime       DateTime
+  /// hora de parede (decisão 004)
+  endTime         DateTime
+  room            room?          @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  roomId          String?
+  externalPlace   ExternalPlace? @relation(fields: [externalPlaceId], references: [id], onDelete: Restrict)
+  externalPlaceId String?
+  isDeleted       Boolean        @default(false)
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([roomId, startTime])
+  @@index([courseId, startTime])
+}
+
+// O nome é único entre os lugares ATIVOS, sem acento nem maiúscula, por índice
+// parcial em "nameSearch" (ExternalPlace_nameSearch_active_key, na migration),
+// que não dá para escrever aqui. O trigger ExternalPlace_fill_search preenche
+// "nameSearch" com immutable_unaccent_lower("name").
+/// Lugar fora do Sindicato onde acontece parte de um curso: sítio, fazenda, escola (decisão 008).
+model ExternalPlace {
+  id          String          @id @default(uuid())
+  name        String
+  /// Minúsculo e sem acento, para a busca e o "mesmo nome". Preenchido por trigger; a aplicação nunca grava.
+  nameSearch  String?
+  /// Texto livre: endereço, ponto de referência, contato, link do mapa. Aparece no site do curso.
+  description String?
+  sessions    CourseSession[]
+  isDeleted   Boolean         @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
 }
 
 enum QuotePeriod {

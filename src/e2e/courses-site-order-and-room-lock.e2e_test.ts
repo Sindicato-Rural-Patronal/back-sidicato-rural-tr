@@ -2,7 +2,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { createTestApp } from './helpers/create-test-app.js';
-import { createTestPrisma, cleanDatabase, seedSuperAdmin, loginAndGetToken, bearer } from './helpers/db.js';
+import {
+    createTestPrisma,
+    cleanDatabase,
+    seedSuperAdmin,
+    loginAndGetToken,
+    bearer,
+    createCourseWithSessions,
+} from './helpers/db.js';
 import { todayInBrazil } from '../lib/quote-products.js';
 
 // SR-016: ordem do GET /courses, término depois do início, trava de sala ao
@@ -21,15 +28,14 @@ function day(offset: number): string {
 }
 
 async function publicCourse(name: string, startDay: string, endDay = startDay) {
-    return prisma.course.create({
-        data: {
-            name,
-            description: 'E2E',
-            status: 'PUBLIC',
-            roomId,
-            startTime: new Date(`${startDay}T08:00:00.000Z`),
-            endTime: new Date(`${endDay}T12:00:00.000Z`),
-        },
+    // Com os horários (decisão 008): o conflito de sala lê a programação.
+    return createCourseWithSessions(prisma, {
+        name,
+        description: 'E2E',
+        status: 'PUBLIC',
+        roomId,
+        startTime: new Date(`${startDay}T08:00:00.000Z`),
+        endTime: new Date(`${endDay}T12:00:00.000Z`),
     });
 }
 
@@ -134,6 +140,8 @@ url: '/courses',
 headers: bearer(token),
 payload });
 
+    // Desde a decisão 008 o bloco antigo é conferido depois do corpo: sai a
+    // primeira mensagem (a da descrição), não as duas juntas.
     it('descrição vazia e término antes do início', async () => {
         const res = await post({ name: 'X',
 description: '',
@@ -141,7 +149,13 @@ roomId,
 startTime: `${day(50)}T12:00:00.000Z`,
 endTime: `${day(50)}T08:00:00.000Z` });
         expect(res.statusCode).toBe(400);
-        expect(JSON.parse(res.body).error).toBe('Informe a descrição do curso. O término do curso precisa ser depois do início.');
+        expect(JSON.parse(res.body).error).toBe('Informe a descrição do curso.');
+        const dates = await post({ name: 'X',
+            description: 'x',
+            roomId,
+            startTime: `${day(50)}T12:00:00.000Z`,
+            endTime: `${day(50)}T08:00:00.000Z` });
+        expect(JSON.parse(dates.body).error).toBe('O término do curso precisa ser depois do início.');
     });
 
     it('campo obrigatório que não veio (JSON schema) sai em português', async () => {
@@ -173,9 +187,13 @@ roomId,
         ]);
         const created = [course.statusCode, booking.statusCode].filter(s => s === 201);
         expect(created).toHaveLength(1);
-        // O que perdeu recebe a mensagem de sala ocupada (curso: 400; reserva: 409).
-        const loser = course.statusCode === 201 ? booking : course;
-        expect(JSON.parse(loser.body).error).toMatch(/^Sala ocupada: /);
+        // O que perdeu recebe a mensagem de sala ocupada (curso: 400, no texto da
+        // programação, decisão 008; reserva: 409).
+        if (course.statusCode === 201) {
+            expect(JSON.parse(booking.body).error).toMatch(/^Sala ocupada: /);
+        } else {
+            expect(JSON.parse(course.body).error).toMatch(/^No dia \d\d\/\d\d, das 08:00 às 12:00, a sala SALA 2 está ocupada: Reunião "Reunião concorrente"/);
+        }
     });
 
     it('dois cursos no mesmo horário, ao mesmo tempo: só um entra', async () => {
@@ -203,7 +221,7 @@ headers: bearer(token),
             payload: { startTime: a.startTime.toISOString(),
 endTime: a.endTime.toISOString() } });
         expect(res.statusCode).toBe(409);
-        expect(JSON.parse(res.body).error).toMatch(/^Sala ocupada: Curso "A"/);
+        expect(JSON.parse(res.body).error).toMatch(/^No dia \d\d\/\d\d, das 08:00 às 12:00, a sala SALA 2 está ocupada: Curso "A"/);
     });
 });
 

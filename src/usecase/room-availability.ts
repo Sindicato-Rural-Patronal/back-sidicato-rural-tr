@@ -3,6 +3,7 @@
 // painel grava os cursos), então os campos UTC já são o relógio de Terra Roxa.
 import { ValidationError } from '../errors/validation.js';
 import type { RoomOccupant, RoomOccupantKind } from '../ports/external/room-booking-repository.js';
+import { wallDay, wallDayLabel, wallEndLabel, wallHm } from '../lib/brasilia-time.js';
 
 export type { RoomOccupant, RoomOccupantKind };
 
@@ -25,13 +26,8 @@ export const OCCUPANT_KIND_LABEL: Record<RoomOccupantKind, string> = {
     MEETING: 'Reunião',
 };
 
-// Brasília é UTC-3 fixo (sem horário de verão desde 2019).
-const BRASILIA_OFFSET_MS = 3 * 60 * 60 * 1000;
-
-/** "Agora" no mesmo formato dos horários gravados (relógio de Brasília com Z). */
-export function nowWallClock(now: Date = new Date()): Date {
-    return new Date(now.getTime() - BRASILIA_OFFSET_MS);
-}
+/** "Agora" no mesmo formato dos horários gravados (relógio de Brasília com Z, decisão 004). */
+export { nowWallClock } from '../lib/brasilia-time.js';
 
 /** Sobreposição estrita: encostar (um termina quando o outro começa) é permitido. */
 export function overlaps(a: TimeSlot, b: TimeSlot): boolean {
@@ -47,15 +43,99 @@ export function findConflict(slots: TimeSlot[], occupants: RoomOccupant[]): Room
     return null;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const dayMonth = (d: Date) => `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}`;
-const hourMinute = (d: Date) => `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 'Sala ocupada: Curso "X" em 05/10 08:00–12:00' (dia do término só quando muda). */
+/**
+ * Termina no dia em que começa: no mesmo dia, ou à meia-noite seguinte (o
+ * "24:00" da decisão 004), sem passar de 24 horas.
+ */
+function endsSameDay(o: TimeSlot): boolean {
+    return wallDay(o.endTime) === wallDay(o.startTime)
+        || (wallHm(o.endTime) === '00:00' && o.endTime.getTime() - o.startTime.getTime() <= DAY_MS);
+}
+
+/**
+ * 'Sala ocupada: Curso "X" em 05/10 08:00–12:00'. Até a meia-noite sai
+ * "05/10 19:00–24:00"; o dia do término só aparece quando o horário passa dela.
+ */
 export function conflictMessage(o: RoomOccupant): string {
-    const sameDay = o.startTime.toISOString().slice(0, 10) === o.endTime.toISOString().slice(0, 10);
-    const end = sameDay ? hourMinute(o.endTime) : `${dayMonth(o.endTime)} ${hourMinute(o.endTime)}`;
-    return `Sala ocupada: ${OCCUPANT_KIND_LABEL[o.kind]} "${o.title}" em ${dayMonth(o.startTime)} ${hourMinute(o.startTime)}–${end}`;
+    const end = endsSameDay(o) ? wallEndLabel(o.endTime) : `${wallDayLabel(o.endTime)} ${wallHm(o.endTime)}`;
+    return `Sala ocupada: ${OCCUPANT_KIND_LABEL[o.kind]} "${o.title}" em ${wallDayLabel(o.startTime)} ${wallHm(o.startTime)}–${end}`;
+}
+
+/** Horário em sala da programação de um curso, a conferir (decisão 008, item 5). */
+export type ScheduleEntryToCheck = {
+    /** Posição no `schedule` enviado. */
+    index: number;
+    startTime: Date;
+    endTime: Date;
+    roomId: string;
+    roomName: string;
+};
+
+/** Um horário da programação × quem já ocupa a sala nele. */
+export type ScheduleConflict = ScheduleEntryToCheck & { occupant: RoomOccupant };
+
+/**
+ * Todos os conflitos dos horários com os ocupantes das salas (sobreposição
+ * estrita: encostar pode), na ordem dos horários e, dentro de um horário, dos
+ * ocupantes.
+ */
+export function findScheduleConflicts(
+    entries: ScheduleEntryToCheck[],
+    occupantsByRoom: Map<string, RoomOccupant[]>,
+): ScheduleConflict[] {
+    const out: ScheduleConflict[] = [];
+    const ordered = [...entries].sort((a, b) => a.startTime.getTime() - b.startTime.getTime() || a.index - b.index);
+    for (const entry of ordered) {
+        const occupants = [...(occupantsByRoom.get(entry.roomId) ?? [])]
+            .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+        for (const occupant of occupants) {
+            if (overlaps(entry, occupant)) {
+                out.push({ ...entry,
+                    occupant });
+            }
+        }
+    }
+    return out;
+}
+
+/** "06/10, 10:00–11:00" (ou "05/10 19:00–06/10 02:00" quando atravessa o dia). */
+function occupantSpan(o: RoomOccupant): string {
+    return endsSameDay(o)
+        ? `${wallDayLabel(o.startTime)}, ${wallHm(o.startTime)}–${wallEndLabel(o.endTime)}`
+        : `${wallDayLabel(o.startTime)} ${wallHm(o.startTime)}–${wallDayLabel(o.endTime)} ${wallHm(o.endTime)}`;
+}
+
+/** "a", "a e b", "a, b e c". */
+function joinPt(items: string[]): string {
+    return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} e ${items[items.length - 1]}`;
+}
+
+/** Quantos horários com conflito a mensagem mostra; o resto vai em "E mais N…". */
+export const CONFLICTS_IN_MESSAGE = 3;
+
+/**
+ * 'No dia 06/10, das 08:00 às 12:00, a sala Auditório está ocupada: Reunião
+ * "Diretoria" (06/10, 10:00–11:00).' — uma frase por **horário** (com dois
+ * ocupantes no mesmo horário: 'Reunião "A" (…) e Evento "B" (…)'), até três,
+ * separadas por espaço, e "E mais N horários com conflito." contando os
+ * horários distintos que sobraram. O `conflicts[]` da resposta continua com
+ * um item por (horário, ocupante).
+ */
+export function scheduleConflictMessage(conflicts: ScheduleConflict[]): string {
+    const byEntry = new Map<number, ScheduleConflict[]>();
+    for (const c of conflicts) byEntry.set(c.index, [...(byEntry.get(c.index) ?? []), c]);
+    const entries = [...byEntry.values()];
+    const parts = entries.slice(0, CONFLICTS_IN_MESSAGE).map(list => {
+        const c = list[0];
+        const who = joinPt(list.map(x => `${OCCUPANT_KIND_LABEL[x.occupant.kind]} "${x.occupant.title}" (${occupantSpan(x.occupant)})`));
+        return `No dia ${wallDayLabel(c.startTime)}, das ${wallHm(c.startTime)} às ${wallEndLabel(c.endTime)}, `
+            + `a sala ${c.roomName} está ocupada: ${who}.`;
+    });
+    const rest = entries.length - CONFLICTS_IN_MESSAGE;
+    if (rest > 0) parts.push(`E mais ${rest} ${rest === 1 ? 'horário' : 'horários'} com conflito.`);
+    return parts.join(' ');
 }
 
 /**

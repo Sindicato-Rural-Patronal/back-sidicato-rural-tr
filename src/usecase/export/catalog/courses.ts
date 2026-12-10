@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { CourseExportRow } from '../../../ports/external/export-repository.js';
 import { COURSE_STATUS_LABEL, label } from '../../../lib/export-labels.js';
 import { viewFilters } from '../../list-all-courses.js';
+import { courseSeats } from '../../../lib/course-registration-rules.js';
 import { empty, idList, text } from '../filters.js';
 import { reportFields } from './person-fields.js';
 import type { ExportField, ExportFilterDescription, ExportSource } from './types.js';
@@ -13,6 +14,9 @@ import type { ExportField, ExportFilterDescription, ExportSource } from './types
 // com os mesmos nomes e valores de `GET /admin/courses`: `view`
 // (`upcoming` = Próximos, `stored` = Armazenados) e `year`. Sem os dois, sai
 // como sempre saiu.
+//
+// Sala (decisão 008): `room` e `roomCapacity` são a sala principal, vazios no
+// curso sem sala; `startTime`/`endTime` são o bloco derivado da programação.
 //
 // AS CHAVES SÃO CONTRATO: não se renomeia nem se reaproveita uma chave.
 
@@ -125,13 +129,13 @@ label: 'Sala',
 group: 'Sala',
 type: 'text',
 privacy: 'comum',
-value: c => c.room.name },
+value: c => c.room?.name ?? null },
     { key: 'roomCapacity',
 label: 'Capacidade da sala',
 group: 'Sala',
 type: 'number',
 privacy: 'comum',
-value: c => c.room.maxCapacity },
+value: c => c.room?.maxCapacity ?? null },
 
     // Vagas e inscrições
     { key: 'price',
@@ -146,6 +150,14 @@ group: 'Vagas e inscrições',
 type: 'number',
 privacy: 'comum',
 value: c => c.minStudents },
+    // As vagas que valem (decisão 008, item 6.8): as do curso ou a capacidade da
+    // sala principal. Fora do padrão e dos modelos de fábrica (teste de ouro).
+    { key: 'seats',
+label: 'Vagas',
+group: 'Vagas e inscrições',
+type: 'number',
+privacy: 'comum',
+value: c => courseSeats(c) },
     {
         key: 'enrolled',
         label: 'Inscritos',

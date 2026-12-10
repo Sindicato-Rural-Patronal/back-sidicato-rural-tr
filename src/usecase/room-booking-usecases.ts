@@ -56,6 +56,14 @@ const rangeSchema = z.object({
     roomId: z.preprocess(blankToUndefined, z.string().trim().max(64).optional()),
 });
 
+const scheduleSchema = rangeSchema.extend({
+    // "true" na query (o schema da rota já converte para boolean).
+    includeExternal: z.preprocess(
+        v => (v === 'true' ? true : v === 'false' || v === '' ? false : v),
+        z.boolean({ message: 'Parâmetro inválido: includeExternal' }).optional(),
+    ),
+});
+
 const listSchema = rangeSchema.extend({
     type: z.preprocess(blankToUndefined, bookingType.optional()),
     search: z.preprocess(blankToUndefined, z.string().trim().max(200).optional()),
@@ -157,12 +165,13 @@ export class GetRoomScheduleUseCase {
     constructor(private readonly repo: RoomBookingRepository) {}
 
     async execute(query: unknown): Promise<Result<{ items?: RoomScheduleItem[] }>> {
-        const parsed = rangeSchema.safeParse(query ?? {});
+        const parsed = scheduleSchema.safeParse(query ?? {});
         if (!parsed.success) return { error: new ValidationError(firstIssue(parsed.error)) };
         const r = parseDayRange(parsed.data.from, parsed.data.to);
         if (r.error || !r.range) return { error: r.error };
         return { items: await this.repo.schedule({ ...r.range,
-roomId: parsed.data.roomId }) };
+roomId: parsed.data.roomId,
+includeExternal: parsed.data.includeExternal ?? false }) };
     }
 }
 

@@ -172,6 +172,9 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
     onlyConfirmed: 'Só confirmadas',
     // Visão da lista (decisão 007): os filtros que ela liga, em palavras.
     filters: 'Filtros',
+    // Programação e vagas do curso (decisão 008).
+    schedule: 'Programação',
+    seats: 'Vagas',
 };
 
 const show = (value: unknown): string => (value === null || value === undefined || value === '' ? '(vazio)' : String(value));

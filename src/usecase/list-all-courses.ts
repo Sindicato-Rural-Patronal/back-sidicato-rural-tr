@@ -6,6 +6,7 @@ import type {
 } from '../ports/external/course-repository.js';
 import { paginate, type PagedResult } from '../lib/pagination.js';
 import { todayInBrazil } from '../lib/quote-products.js';
+import { courseSeats } from '../lib/course-registration-rules.js';
 
 export type CourseCardItem = {
     id: string;
@@ -30,7 +31,7 @@ export function mapToCard(course: CourseWithDetails): CourseCardItem {
         eventNumber: course.eventNumber ?? null,
         startDate: course.startTime.toISOString().split('T')[0],
         enrolled: course._count.courseUserRegistration,
-        maxStudents: course.room.maxCapacity,
+        maxStudents: courseSeats(course),
         price: course.price,
         coverImage: course.bannerUrl ?? null,
         coverImageThumb: course.bannerThumbUrl ?? null,

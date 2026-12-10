@@ -22,7 +22,7 @@ type AdminRegisterRequest = {
 /**
  * Inscrição feita pela equipe no painel, escolhendo uma pessoa do cadastro.
  * Diferente da inscrição pública, não olha prazo, status nem data de término
- * (a equipe pode incluir alguém depois); só a lotação da sala, com a mesma
+ * (a equipe pode incluir alguém depois); só as vagas do curso, com a mesma
  * contagem atômica da inscrição pública (`createWithCapacity`). A inscrição já
  * nasce confirmada.
  */
@@ -53,12 +53,7 @@ export class AdminRegisterPersonUseCase {
         if (existing) return { error: new PersonAlreadyRegisteredError() };
 
         try {
-            const created = await this.registrationRepository.createWithCapacity(
-                courseId,
-                userDataId,
-                course.room.maxCapacity,
-                { confirmed: true },
-            );
+            const created = await this.registrationRepository.createWithCapacity(courseId, userDataId, { confirmed: true });
             if (created === 'FULL') return { error: new CourseFullError() };
             return { registrationId: created.id };
         } catch (e) {

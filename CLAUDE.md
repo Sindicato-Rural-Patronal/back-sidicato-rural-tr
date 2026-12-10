@@ -70,20 +70,21 @@ Exceções conhecidas à regra "Prisma só no adapter":
 
 ## Convenções que valem para tudo
 
-**Horário "de parede".**
-- Datas de curso, reserva de sala e agendamento/data de notícia são a hora de Brasília rotulada em UTC: `2026-10-05T08:00:00.000Z` = 08:00 em Terra Roxa.
-- O painel monta a string; o backend não converte fuso. O dia é `iso.slice(0, 10)`.
-- "Agora" nesse formato é `nowWallClock()` (`usecase/news-visibility.ts`); "hoje" é `todayInBrazil()` (`lib/quote-products.ts`, 00:00 do dia de Brasília com Z).
+**Horário "de parede" — data e hora (decisão 004).**
+- Datas de curso, horário da programação, reserva de sala e agendamento/data de notícia são a hora de Brasília rotulada em UTC: `2026-10-05T08:00:00.000Z` = 08:00 em Terra Roxa.
+- O painel monta a string; o backend não converte fuso. Com fuso (`-03:00`) é recusado (`wallDateTime(campo)`: "<campo> inválido: use data e hora no formato AAAA-MM-DDTHH:MM:00.000Z (hora de Brasília).").
+- As funções ficam em `lib/brasilia-time.ts` (SR-163), pelo `Intl` com `America/Sao_Paulo`, sem −3 h fixo: `nowWallClock()` ("agora" nesse formato; `usecase/news-visibility.ts` e `room-availability.ts` reexportam), `todayWallDay()`, `wallDay(d)` (o dia, `iso.slice(0, 10)`), `wallHm(d)` ("HH:MM"), `wallDayLabel(d)` ("DD/MM"), `wallEndLabel(fim)` ("24:00" quando o término é a meia-noite seguinte), `wallFromParts(dia, hm)` e `addWallDays(dia, n)`.
+- "Hoje" das listas ainda é `todayInBrazil()` (`lib/quote-products.ts`, 00:00 do dia de Brasília com Z), e `isRegistrationDeadlinePassed` ainda tem o seu −3 h: ficam para a I2 da decisão 004.
 - Instantes de verdade, como criado em, banners (`-03:00` explícito) e auditoria, são UTC normal.
 
 **Soft-delete — as duas regras.**
 1. *Antes de excluir*, barra só o que ainda está vivo e vai acontecer: sala presa por curso/reserva que não terminou, regra presa por administrador ativo. Registro já excluído ou coisa que já passou nunca barra.
 2. *Ao excluir*, o que só existe por causa do registro cai junto, na mesma transação. Ex.: excluir pessoa leva login, convite não usado, inscrições ativas, escala de instrutor, Unimed, propriedades, relações, contato público e vínculos com empresas.
 
-Nada disso é apagado de verdade; só sai das telas. Têm `isDeleted`: UserAdmin, UserData, UserInstructor, CourseInstructor, course, CoursePhoto, room, RoomBooking, News, courseUserRegistration, Property, Banner, ContactMessage, UserRelation, UnimedBeneficiario, Company, ReportTemplate e os modelos de categoria, caixa, lançamento, recorrência e forma de pagamento do financeiro. Todos esses têm `isDeleted` + `deletedAt`.
+Nada disso é apagado de verdade; só sai das telas. Têm `isDeleted`: UserAdmin, UserData, UserInstructor, CourseInstructor, course, CoursePhoto, CourseSession, ExternalPlace, room, RoomBooking, News, courseUserRegistration, Property, Banner, ContactMessage, UserRelation, UnimedBeneficiario, Company, ReportTemplate e os modelos de categoria, caixa, lançamento, recorrência e forma de pagamento do financeiro. Todos esses têm `isDeleted` + `deletedAt`.
 
 **Valor único + soft-delete.** Um `@unique` cheio conta as linhas excluídas e prende o valor para sempre. Há duas saídas:
-- **Índice parcial** `WHERE "isDeleted" = false`, quando o valor deve voltar a ficar livre: CPF de pessoa, inscrição ativa no curso, `UserAdmin.username`, nome da sala, CNPJ de empresa, nome do modelo de relatório da equipe (por conjunto, sem diferenciar maiúsculas). Vai na migration (não dá para escrever no schema).
+- **Índice parcial** `WHERE "isDeleted" = false`, quando o valor deve voltar a ficar livre: CPF de pessoa, inscrição ativa no curso, `UserAdmin.username`, nome da sala, CNPJ de empresa, nome do modelo de relatório da equipe (por conjunto, sem diferenciar maiúsculas), nome do local externo (pelo `nameSearch`, sem acento nem maiúscula). Vai na migration (não dá para escrever no schema).
 - **Upsert que revive a linha**, quando é o mesmo registro voltando: `UnimedBeneficiario` por pessoa, `UserInstructor`, `CourseInstructor` por (instrutor, curso), forma de pagamento por nome.
 
 Conferência de conflito em use case enxerga só os ativos; sem uma das duas saídas o `create` estoura P2002.
@@ -101,7 +102,7 @@ Conferência de conflito em use case enxerga só os ativos; sem uma das duas sa�
 - Links salvos aceitam só `http(s)` (`httpUrl` em `usecase/company-schema.ts`). Botão do banner também aceita caminho do site.
 
 **Busca sem acento** (`adapter/database/list-filters.ts`, usada nas listas e nas exportações).
-- **Texto:** "joao" acha "João". Os nomes são comparados nas colunas `*Search` com `searchKey(termo)`. São elas: `UserData.nameSearch`, `Company.nameSearch`/`tradeNameSearch`, `course.nameSearch`, `RoomBooking.titleSearch`. Um trigger as preenche (`*_fill_search`, função `immutable_unaccent_lower`); a aplicação nunca grava nelas.
+- **Texto:** "joao" acha "João". Os nomes são comparados nas colunas `*Search` com `searchKey(termo)`. São elas: `UserData.nameSearch`, `Company.nameSearch`/`tradeNameSearch`, `course.nameSearch`, `RoomBooking.titleSearch`, `ExternalPlace.nameSearch` (decisão 008: as sugestões de `GET /admin/external-places` e a procura do lugar pelo nome na gravação do curso). Um trigger as preenche (`*_fill_search`, função `immutable_unaccent_lower`); a aplicação nunca grava nelas.
 - **CPF e CNPJ:** só entram quando o termo parece documento (números e `.-/()+`), comparando os dígitos.
 - **Telefone:** mesma regra, a partir de 3 dígitos, em `phone`/`phone2`/`phone3`. Procura pelos dígitos e pelo termo digitado, porque cadastros antigos têm máscara.
 
@@ -206,7 +207,7 @@ Classes (`src/errors/`; as bases aceitam mensagem opcional e são usadas direto 
 |---|---|
 | `AuthError` (`auth.ts`) | `InvalidCredentialsError` "Invalid username or password" |
 | `ForbiddenError` (`auth.ts`, estende `Error`) | mensagem por parâmetro (padrão "Sem permissão para esta ação.") |
-| `BusinessRuleError` (`business-rule.ts`) | `RoomAlreadyBookedError` (mensagem por parâmetro: "Sala ocupada: …"), `RegistrationsUnavailableError` "Inscrições indisponíveis para este curso.", `RegistrationDeadlinePassedError` "Prazo de inscrição encerrado.", `CourseFullError` "Curso lotado — sem vagas disponíveis.", `IdentityNotConfirmedError` "Não foi possível confirmar seu cadastro pelo site. Procure o Sindicato para fazer a inscrição.", `ClosedMonthError` "O mês MM/AAAA está fechado no caixa "X". Reabra o mês para mudar lançamentos dele." (ver Financeiro) |
+| `BusinessRuleError` (`business-rule.ts`) | `RoomAlreadyBookedError` (mensagem por parâmetro: "Sala ocupada: …" na reserva, "No dia …, a sala … está ocupada: …" no curso), `RegistrationsUnavailableError` "Inscrições indisponíveis para este curso.", `RegistrationDeadlinePassedError` "Prazo de inscrição encerrado.", `CourseFullError` "Curso lotado — sem vagas disponíveis.", `IdentityNotConfirmedError` "Não foi possível confirmar seu cadastro pelo site. Procure o Sindicato para fazer a inscrição.", `ClosedMonthError` "O mês MM/AAAA está fechado no caixa "X". Reabra o mês para mudar lançamentos dele." (ver Financeiro) |
 | `ConflictError` (`conflict.ts`, 19 filhas) | `CpfAlreadyInUseError` "CPF já cadastrado para outra pessoa.", `RgAlreadyInUseError`, `RuleInUseError`, `RoomNameAlreadyExistsError`, `RoomHasCoursesError`, `RoomHasBookingsError`, `UsernameAlreadyExistsError`, `AdminAccountAlreadyExistsError`, `CourseRegistrationAlreadyExistsError` "Esta pessoa já está inscrita neste curso." (as duas inscrições públicas), `InstructorAlreadyExistsError`, `InstructorAlreadyAssignedError`, `UnimedBeneficiarioAlreadyExistsError`, `ConvenioSlugAlreadyExistsError`, `CompanyCnpjAlreadyExistsError`, `PublicContactAlreadyExistsError`, `CompanyMemberAlreadyExistsError`, `MergeDifferentCpfError`, `MergeBothHaveLoginError`, `FinanceNumberInUseError` "O número 123 já é de outro lançamento." / "… de um lançamento excluído." |
 | `NotFoundError` (`not-found.ts`, 30 filhas) | `CourseNotFoundError` "Course not found", `UserNotFoundError`, `UserDataNotFoundError` "Invalid userDataId: user not found", `AdminNotFoundError`, `NewsNotFoundError`, `RoomNotFoundError`, `RuleNotFoundError`, `RoleNotFoundError`, `PermissionRuleNotFoundError`, `RegistrationNotFoundError`, `PhotoNotFoundError`, `UserRelationNotFoundError`, `PropertyNotFoundError`, `AddressNotFoundError` "CEP not found", `InstructorNotFoundError`, `ContactMessageNotFoundError`, `BannerNotFoundError`, `MarketQuoteNotFoundError`, `AdminInviteInvalidError` "Convite inválido, expirado ou já utilizado.", `FinanceCategoryNotFoundError`, `FinanceTransactionNotFoundError`, `UnimedBeneficiarioNotFoundError`, `GalleryAlbumNotFoundError`, `GalleryPhotoNotFoundError`, `ConvenioNotFoundError`, `CompanyNotFoundError`, `PublicContactNotFoundError`, `CompanyMemberNotFoundError`, `RoomBookingNotFoundError`, `CpfPhoneNotFoundError` "Não encontramos cadastro com este CPF e telefone." |
 | `TooManyAttemptsError` (`too-many-attempts.ts`, estende `Error`, `statusCode = 429`) | "Muitas tentativas com este CPF. Aguarde uma hora ou procure o Sindicato." |
@@ -228,6 +229,7 @@ Listas paginadas aceitam `?page=1&limit=20` e respondem `{ data, total, page, li
 | `GET /admin/companies` | `search`, `type`, `isPartner` |
 | `GET /admin/unimed` | `search` (nome/CPF/telefone da pessoa), `userDataId` |
 | `GET /admin/courses` | `status` (os 5), `search` (nome ou nº do evento), `year` (ano do início), `view` (`upcoming` \| `stored`, ver Cursos) |
+| `GET /admin/courses/:courseId/registrations` | `confirmed` (SR-157): `true` = só as confirmadas, `false` = só as a confirmar, ausente ou vazio = todas; vale para `total`/`totalPages`; outro valor → 400 "Parâmetro inválido: confirmed" |
 | `GET /admin/news` | `status` = PUBLISHED (no ar) / SCHEDULED (agendada) / UNPUBLISHED (rascunho), `search` (título) |
 | `GET /admin/contacts/messages` | `read`, `search` |
 | `GET /admin/audit-logs` | ver Auditoria |
@@ -462,12 +464,13 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 | `GET` | `/courses/:courseId` | detalhe de **qualquer** status (página aberta pelo link) | Pública |
 | `POST` | `/courses` | `CreateCourseUseCase` (+ cópia ao duplicar) → 201 `{ id, coverCopied?, instructorsCopied? }` | `CREATE_COURSE` (+ `UPDATE_COURSE` para copiar capa/instrutores) |
 | `PATCH` | `/courses/:courseId` | `UpdateCourseUseCase` | `UPDATE_COURSE` |
-| `DELETE` | `/courses/:courseId` | soft (leva fotos e inscrições) | `DELETE_COURSE` |
+| `DELETE` | `/courses/:courseId` | soft (leva fotos, inscrições e os horários da programação) | `DELETE_COURSE` |
 | `POST` | `/courses/:courseId/banner` | capa (multipart) → `{ url, thumbUrl }` | `UPDATE_COURSE` |
 | `POST` · `DELETE` | `/courses/:courseId/gallery[/:photoId]` | foto da galeria do curso | `UPDATE_COURSE` |
 | `GET` | `/admin/courses` | paginada (status, search, year, `view`), formato de card | `READ_COURSE` |
 | `GET` | `/admin/courses/years` | `number[]`: anos de início com curso, do mais recente | `READ_COURSE` |
 | `GET` | `/admin/courses/:courseId` | detalhe do painel | `READ_COURSE` |
+| `GET` | `/admin/external-places?search&limit` | sugestões de local externo do formulário (abaixo) → `[{ id, name, description, courseCount, lastUsedAt }]` | `READ_COURSE` |
 
 **`GET /courses`** (contrato de out/2026):
 - **Grupos:** primeiro os cursos que **não terminaram** (em andamento e próximos), do início mais cedo para o mais tarde. Depois os **terminados**, do mais recente para o mais antigo.
@@ -476,11 +479,23 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 - **`ended`:** `include` (padrão) traz os terminados no fim; `exclude` tira os terminados da lista e do `total`. Outro valor → 400.
 - **Status:** `PRIVATE` não aparece, mas a página abre e aceita inscrição pelo link. `IN_PROGRESS`, `COMPLETED` e `UNPUBLISHED` também ficam fora da lista.
 
-**Datas e sala:**
-- O término tem de ser depois do início → 400 "O término do curso precisa ser depois do início.". Vale sempre na criação; na edição, quando o pedido traz `startTime` ou `endTime`, comparando com o valor já gravado do outro.
-- Sem CHECK no banco, de propósito: um curso antigo com datas trocadas continua editável no resto.
-- Criar, e editar mudando sala ou horário, confere o conflito com cursos **e reservas** e grava numa transação só, com a sala travada (`createInRoom`/`updateInRoom`, a mesma trava `lockRoom` das reservas).
-- Sala ocupada → `POST` 400 / `PATCH` 409 "Sala ocupada: Curso "X" em 05/10 08:00–12:00".
+**Programação, sala principal e vagas (decisão 008, SR-162, SR-163 e SR-167):**
+- **O curso é a lista de horários** (`CourseSession`): cada um num dia (no máximo até a meia-noite seguinte), numa sala do Sindicato (`roomId`) **ou** num local externo (`externalPlace`, tabela `ExternalPlace`). É o que ocupa a sala: conflito, agenda e exclusão de sala leem os horários, não o bloco.
+- **O bloco é derivado** na mesma transação: `course.startTime` = o menor início, `endTime` = o maior término e `roomId` = a **sala principal**, a do primeiro horário em sala (null = nenhum horário em sala). Quem lê o bloco (lista do site, abas, inscrição, painel, exportação) continua igual.
+- **Corpo do `POST`/`PATCH /courses`:** `schedule?: [{ id?, startTime, endTime, roomId? | externalPlace?: { name, description? } }]` e `seats?: number | null`.
+  - **POST:** com `schedule`, `roomId`/`startTime`/`endTime` do corpo são ignorados, e `workloadHours` ausente vira a soma dos horários, arredondada. Sem `schedule`, vale o corpo antigo (os três obrigatórios), convertido em horários pela regra da conversão (`entriesFromBlock`, a mesma da migration: um por dia; término com hora menor ou igual à do início vira o bloco contínuo cortado na meia-noite); `workloadHours` ausente segue 0. Nenhum dos dois → 400 "Informe a programação do curso.".
+  - **PATCH:** `schedule` é a lista inteira: horário com `id` do curso é atualizado, sem `id` é criado, e o horário ativo que não veio é marcado como excluído. Sem `schedule`, a programação não muda. `workloadHours` nunca é recalculado na edição.
+  - **Corpo antigo no PATCH** (compatibilidade, item 6.2: o front de antes da ida 2 manda `startTime`/`endTime` sempre e `roomId` quando acha a sala): os três iguais aos do curso (comparando o instante; `roomId` ausente = igual) → a programação não muda. Algum diferente num curso `DAILY` ou `CONTINUOUS` → a programação é refeita pelo bloco novo, e o horário idêntico (início, término e sala) a um que já existe fica como está. Num curso `BY_DAY`, ou sem sala principal → 409 "Este curso tem programação por dia. Recarregue a página (Ctrl+F5) para editar a programação.", sem gravar. Nesse caminho seguem as mensagens antigas: sala nova inexistente → 404 "Room not found"; término ≤ início → 400 "O término do curso precisa ser depois do início." (só quando o bloco mudou: um curso antigo com datas trocadas continua editável no resto).
+- **Validações** (400, nesta ordem; `lib/course-schedule.ts`, `planSchedule`): "Adicione pelo menos um horário na programação."; "A programação aceita até 500 horários." (só quando a lista enviada tem mais horários que os ativos do curso); "Horário inválido: use data e hora no formato AAAA-MM-DDTHH:MM:00.000Z (hora de Brasília)."; "No dia 05/10, o horário que começa às 14:00 precisa terminar depois do início."; "No dia 05/10, o horário das 19:00 passa da meia-noite: divida em dois, um em cada dia."; "No dia 05/10, das 08:00 às 12:00: escolha uma sala do Sindicato ou um local externo."; "… a sala escolhida não existe ou foi excluída." (só no horário novo ou mudado); "Dê um nome ao local externo (de 2 a 120 letras)."; "A descrição do local externo passa de 2.000 letras."; `O local externo "X" aparece com duas descrições diferentes. Deixe uma só.`; "Dois horários se sobrepõem no dia 05/10: 08:00–12:00 e 11:00–13:00." (horários do mesmo curso, mesmo em lugares diferentes; encostar pode); "Um dos horários não pertence a este curso. Recarregue a página e tente de novo."; "A programação passa de um ano. Confira as datas." (mais de 366 dias contando o primeiro e o último, `spanDays`, e só quando o período fica maior que o gravado); depois as vagas e o conflito (abaixo). Os dois limites só barram o que cresce (SR-167): um curso já gravado acima deles (convertido de um bloco longo) continua editável, até só o nome, enquanto não aumentar.
+- **Local externo:** procurado pelo nome sem acento nem maiúscula (`nameSearch`), e criado quando não existe (o nome é gravado com os espaços juntados; dois pedidos criando o mesmo nome: o segundo leva o P2002 de `ExternalPlace_nameSearch_active_key` e procura de novo). A procura e a criação ficam **fora** da transação (um P2002 lá dentro abortaria a gravação): se a gravação falhar depois (conflito), o lugar fica criado sem horário e não aparece nas sugestões. Descrição com texto substitui a do lugar (vale para todos os cursos no lugar); vazia ou ausente não apaga. Local externo **não** confere conflito.
+- **Conflito** (decisão 008, item 5; `usecase/room-availability.ts`): cada horário **em sala** novo ou mudado é conferido contra as reservas da sala e os horários em sala dos **outros** cursos não excluídos (de qualquer status). Horário que não mudou (mesmo `id` com início, término e lugar iguais; no corpo antigo, igual a um horário ativo) não é conferido de novo: um conflito antigo não trava a edição. `saveWithSchedule` (`course-adapter.ts`) trava, sempre nesta ordem, a linha do curso (no PATCH), cada sala conferida em ordem crescente de id (`lockRoom`, a trava das reservas) e as vagas; lê os ocupantes de cada sala no intervalo dos seus horários, confere, e só então grava o curso, os horários e as descrições dos lugares. A transação tem `timeout` de 15 s e `maxWait` de 5 s (um curso convertido de 60 dias com o "Começa em" mudado faz uns 60 `UPDATE`s).
+  - **Duas gravações do mesmo curso** (SR-167; duas abas): a trava do curso é `lockCourse`, `SELECT "isDeleted" FROM "course" WHERE id = … FOR NO KEY UPDATE` (NO KEY para a inscrição, que só referencia o curso com `FOR KEY SHARE`, não esperar por ela). Depois dela: curso excluído → 404; e, no PATCH que grava a programação, os horários ativos são comparados com os que o plano leu fora da transação (`expectedSessions`: id, início, término, sala e lugar; `sameSessions` em `lib/course-schedule.ts`). Se mudaram → **409** "A programação deste curso foi alterada em outra tela enquanto você editava. Recarregue a página (F5) e confira os horários antes de salvar de novo." (`SCHEDULE_STALE`), sem gravar nada. O POST não confere: o curso nasce na transação, sem horário de antes. O `course.update` da gravação usa `where: { id, isDeleted: false }` (P2025 → 404), e a exclusão do curso grava a linha do curso **antes** das fotos, inscrições e horários, na mesma ordem da gravação, para as duas não se travarem em círculo.
+  - Resposta: `POST` 400 / `PATCH` 409 `{ error, conflicts: [{ index, startTime, endTime, roomId, roomName, occupant: { kind: COURSE|EVENT|MEETING, id, title, startTime, endTime } }] }`, um item por (horário, ocupante), na ordem dos horários; `index` é a posição no `schedule` enviado (no corpo antigo, nos horários gerados). `error`: uma frase por **horário**, até três, como "No dia 06/10, das 08:00 às 12:00, a sala AUDITORIO está ocupada: Reunião "Diretoria" (06/10, 10:00–11:00).", separadas por espaço; o horário com dois ou mais ocupantes sai uma vez, com eles juntados por vírgula e "e" ('Reunião "A" (…) e Evento "B" (…)'); e "E mais N horários com conflito." (ou "E mais 1 horário com conflito.") conta os **horários distintos** que sobraram, não os pares (SR-167).
+- **Vagas** (item 6.8; coluna `course.seats`): as vagas que valem são `seats ?? capacidade da sala principal` (`courseSeats`, `lib/course-registration-rules.ts`), usadas na inscrição, no detalhe e na agenda (`maxStudents`). No POST, `seats` vazio = a capacidade da sala; no PATCH, `null` volta para a capacidade e ausente não muda. Erros 400: "As vagas precisam ser um número inteiro maior que zero.", "As vagas vão até 10.000.", "Informe o número de vagas: o curso não usa sala do Sindicato." (sem horário em sala e sem `seats`: ao criar, ao tirar o último horário em sala ou ao mandar `seats: null` num curso sem sala) e "O curso já tem 25 inscritos e ficaria com 20 vagas. Aumente as vagas ou escolha outra sala." (as vagas que valem mudam e ficam abaixo das inscrições ativas, contadas com a trava). O PATCH que muda `seats`, ou que muda a sala principal de um curso com `seats` nulo, pega `lockCourseSeats` (a trava das inscrições) antes de contar.
+- **Migrations:** `20261209160000_course_sessions` (tabelas), `20261209160100_course_sessions_fill` (ida 1: os horários dos cursos que já existiam, só `INSERT`), `20261209170000_course_sessions_reconcile` (ida 2: exclui os horários de curso excluído e os de curso que não bate com eles, e refaz pelo bloco os de curso ativo com sala sem horário; só na tabela nova) e `20261209170100_course_seats_room_optional` (coluna `seats`, `roomId` passa a aceitar null, CHECKs `course_seats_positive` e `course_seats_or_room`). Testes: `e2e/course-sessions-migration.e2e_test.ts`, `e2e/course-sessions-reconcile.e2e_test.ts` e `e2e/course-schedule.e2e_test.ts`.
+  - **Remediação futura** (decisão 008, consulta 6; SR-167): se a consulta 6 achar curso que não bate com os horários, a migration de remediação **filtra pelos ids dos cursos que a consulta 6 achou** (lista fixa no SQL, `WHERE c.id IN (...)`) e **nunca** usa a regra geral do passo (b) da `course_sessions_reconcile`. Depois da ida 2, a regra "horário em sala ≠ `roomId`" pega todo curso com algum horário fora da sala principal (local externo ou outra sala: os `BY_DAY` de sala e sítio ou de duas salas, que a tela nova grava de propósito), e o passo (b) geral apagaria a programação deles, que o passo (c) refaria como um bloco só, na sala principal.
+
+**Sugestões de local externo** (`GET /admin/external-places?search&limit`, item 6.5): os lugares com pelo menos um horário ativo de curso não excluído, do uso mais recente (`lastUsedAt`, o maior início de horário ativo) para o mais antigo; `courseCount` = cursos nessa condição. `search` compara sem acento nem maiúscula (`"nameSearch" LIKE '%' || immutable_unaccent_lower(termo) || '%'`, com `%` e `_` como letras); vazio = os mais recentes. `limit` de 1 a 20 (padrão 10); fora disso → 400 "O limite vai de 1 a 20.".
 
 **Abas da lista do painel (`GET /admin/courses?view=`, SR-057):**
 - Sem `view`, a lista é a de sempre (todos, do início mais cedo ao mais tarde).
@@ -508,7 +523,9 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 - `copyInstructorsFromCourseId` + `instructorAssignmentIds` copiam os instrutores.
 - Falha na cópia não desfaz o curso. A galeria não é copiada.
 
-**Detalhe** (`/courses/:id` e `/admin/courses/:id`):
+**Detalhe** (`/courses/:id` e `/admin/courses/:id`, e cada item de `GET /courses`; o mesmo `mapToFrontend`):
+- **Programação** (decisão 008, item 6.3): `schedule: [{ id, startTime, endTime, place: { kind: ROOM|EXTERNAL, id, name, description } }]` (os horários ativos por início, hora de parede em ISO; `description` só no local externo, null na sala; é pública e sai no site), `scheduleKind` (`DAILY`: um horário por dia seguido, mesma hora e mesma sala; `CONTINUOUS`: um emendado no outro na mesma sala; `BY_DAY`: o resto, ou sem sala), `scheduleHours` (a soma, uma casa decimal), `roomId` (a sala principal, ou null), `seats` (a coluna, ou null) e `maxStudents` (as vagas que valem).
+- `startTime`/`endTime` são "HH:MM" do primeiro início e do último término; `location` = o nome do lugar quando todos os horários são no mesmo, "Vários locais" quando há mais de um, e, sem horário nenhum, a sala principal.
 - `instructors[]` (`id, title, category, name, bio, avatar, linkedin, instagram, facebook`); `instructorName` (o primeiro instrutor) fica por compatibilidade.
 - `registrationDeadline` ("AAAA-MM-DD") e `registrationDeadlineTime` ("HH:MM" ou null = o dia inteiro).
 
@@ -518,7 +535,7 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 | `POST` | `/users/lookup-cpf` | `{ cpf, phoneEnd }` → `{ found, name }`, com o nome mascarado ("João D. S.") só quando os dois batem; CPF inválido, sem cadastro ou telefone que não confere → o mesmo `{ found: false, name: null }`; `phoneEnd` sem 4 dígitos → 400; 20/min por IP; limite por CPF (429). Não vai para a auditoria | Pública |
 | `POST` | `/courses/:courseId/register-by-cpf` | `{ cpf, phoneEnd }` → 201; **CPF sem cadastro ou telefone que não confere → o mesmo 404** "Não encontramos cadastro com este CPF e telefone." (o site segue para o `register-full`); `phoneEnd` sem 4 dígitos → 400; 10/min; limite por CPF (429) | Pública |
 | `POST` | `/courses/:courseId/register-full` | `{ name, phone, cpf, email?, rg?, birthDate?, address? }` → 201; CPF novo: cria a pessoa com o endereço como propriedade principal; CPF com cadastro: só inscreve se `phone` confere (ver abaixo), senão 409 `IdentityNotConfirmedError`; 10/min; limite por CPF (429) | Pública |
-| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `ficha` (metadados), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras) | `READ_COURSE` |
+| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `ficha` (metadados), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras). Paginada; `?confirmed=true\|false` filtra (ver Paginação e filtros); canceladas nunca entram | `READ_COURSE` |
 | `POST` | `/admin/courses/:courseId/registrations` | inscrição pela equipe `{ userDataId }`, já confirmada; ignora prazo, status e fim; respeita a lotação | `UPDATE_COURSE` |
 | `PATCH` | `/admin/registrations/:registrationId/confirm` | `{ confirmed: boolean }` (confirma ou desconfirma) | `UPDATE_COURSE` |
 | `PATCH` | `/admin/courses/:courseId/registrations/confirm-all` | confirma as pendentes → `{ confirmed }` | `UPDATE_COURSE` |
@@ -547,7 +564,7 @@ O site usa a mesma regra (`utils/course-status.ts` no front).
 - E-mail e telefone iguais aos de outra pessoa, com CPF novo, criam cadastro próprio.
 - CPF criado ao mesmo tempo por outro cadastro → 409 "CPF já cadastrado para outra pessoa."; inscrição da mesma pessoa no mesmo curso gravada ao mesmo tempo por um caminho que não passou pela trava de vagas → 409 "Esta pessoa já está inscrita neste curso.". Quem diz qual foi é o índice do P2002 (`UserData_cpf_active_unique` × `courseUserRegistration_courseId_userDataId_active_key`). Dentro da trava, a conferência da inscrição repetida já pega antes do índice.
 
-**Vagas** (`lockCourseSeats` em `registration-adapter.ts`):
+**Vagas** (`lockCourseSeats` em `registration-adapter.ts`; a lotação é `courseSeats`: `seats` do curso ou a capacidade da sala principal, decisão 008):
 - Quem conta e insere trava as vagas do curso (`pg_advisory_xact_lock`) antes de contar, em READ COMMITTED: `createWithCapacity` (que atende o `register-by-cpf` e a inscrição pela equipe) e o `register-full`.
 - Inscrições ao mesmo tempo entram uma de cada vez: nunca passa da lotação, e quem chega depois da última vaga ouve 409.
 - O `register-full` tenta de novo (até 3 vezes) num conflito de escrita que ainda apareça. `isPrismaSerializationError` reconhece o P2034 e o `DriverAdapterError` `TransactionWriteConflict` do adapter-pg.
@@ -566,7 +583,7 @@ O site usa a mesma regra (`utils/course-status.ts` no front).
 | `PATCH` | `/rooms/:roomId` | editar; pode manter nome antigo, trocar exige nome da lista | `UPDATE_COURSE` |
 | `DELETE` | `/rooms/:roomId` | soft; curso ou reserva que **ainda não terminou** na sala → 409 | `DELETE_COURSE` |
 
-`maxCapacity` da sala é a lotação dos cursos nela.
+`maxCapacity` da sala é a lotação dos cursos cuja sala principal é ela e que não têm `seats` (decisão 008). Excluir a sala é barrado (409) por curso que não terminou e a tem como sala principal **ou** num horário ativo da programação (`countFutureCourses`).
 
 ### Reservas de sala (`room-booking-router.ts`, `usecase/room-booking-usecases.ts`)
 Eventos e reuniões que ocupam as salas, além dos cursos.
@@ -575,15 +592,17 @@ Eventos e reuniões que ocupam as salas, além dos cursos.
 |---|---|---|---|
 | `GET` | `/events` | eventos publicados que não terminaram (`endTime >= agora`, Brasília), por início, até 50 → `{ id, title, description (= publicDescription), startTime, endTime, roomName }` | Pública |
 | `GET` | `/admin/room-bookings?from&to[&roomId][&type][&search]` | reservas que sobrepõem o período | `READ_COURSE` |
-| `GET` | `/admin/room-schedule?from&to[&roomId]` | agenda: cursos (qualquer status) + reservas | `READ_COURSE` |
+| `GET` | `/admin/room-schedule?from&to[&roomId][&includeExternal]` | agenda: horários de curso (qualquer status) + reservas | `READ_COURSE` |
 | `POST` | `/admin/room-bookings` | criar (com `repeat` opcional) → 201 `{ ids, seriesId }` | `CREATE_COURSE` |
 | `PATCH` | `/admin/room-bookings/:id` | editar só esta ocorrência | `UPDATE_COURSE` |
 | `DELETE` | `/admin/room-bookings/:id?scope=one\|future` | soft → `{ deleted }` | `DELETE_COURSE` |
 
 - **`from`/`to`** (`AAAA-MM-DD`): obrigatórios, `to >= from`, no máximo 370 dias. Delimitam `[from 00:00, to + 1 dia 00:00)`, sem paginação.
 - **Item:** `{ id, type, title, description, publicOnSite, publicDescription, roomId, roomName, startTime, endTime, responsible: { id, name } | null, responsibleName, seriesId }`.
-- **Agenda:** `{ kind: COURSE|EVENT|MEETING, id, title, roomId, roomName, startTime, endTime, status, seriesId, publicOnSite, enrolled, maxStudents, registrationDeadline, registrationDeadlineTime }`.
-  - Os quatro últimos só vêm em curso.
+- **Agenda:** `{ kind: COURSE|EVENT|MEETING, id, sessionId, title, roomId, roomName, placeName, startTime, endTime, status, seriesId, publicOnSite, enrolled, maxStudents, registrationDeadline, registrationDeadlineTime }`.
+  - Curso: **um item por horário** da programação (decisão 008, item 6.4): `id` = o curso (se repete), `sessionId` = o horário, as datas e a sala do horário. `maxStudents` = as vagas que valem.
+  - Sem `includeExternal`, só os horários em sala. `includeExternal=true` (sem `roomId`) traz também os horários em local externo, com `roomId`/`roomName` null e o nome do lugar em `placeName`. Com `roomId`, nunca.
+  - `sessionId`, `placeName` e os quatro últimos só vêm em curso (null nas reservas).
   - Monta tudo em duas consultas. É o calendário do Painel Geral.
 - **Criar:** `{ type, title (até 150), description?, publicOnSite?, publicDescription?, roomId, startTime, endTime, responsibleUserDataId?, responsibleName?, repeat?: { frequency: WEEKLY|MONTHLY, until } }`.
   - `repeat` gera uma ocorrência por semana ou por mês até `until` inclusive (mês sem o dia é pulado), no máximo 60, todas com o mesmo `seriesId`.
@@ -591,9 +610,9 @@ Eventos e reuniões que ocupam as salas, além dos cursos.
 - **No site:**
   - só `EVENT` é publicado; reunião é forçada a `publicOnSite: false`;
   - `description` é observação interna e nunca sai para o público.
-- **Conflito** (`usecase/room-availability.ts`): mesma sala com `início < fim do outro` e `fim > início do outro` (encostar pode), contra cursos e reservas não excluídos.
+- **Conflito** (`usecase/room-availability.ts`): mesma sala com `início < fim do outro` e `fim > início do outro` (encostar pode), contra os **horários da programação** em sala de cursos não excluídos (decisão 008: uma reunião às 19:00 no meio de um curso de três dias 08:00–17:00 pode) e as reservas não excluídas.
   - Todas as ocorrências são conferidas dentro da transação, com a sala travada.
-  - Qualquer conflito → nada é criado → 409 `Sala ocupada: Curso "X" em 05/10 08:00–12:00` (o primeiro conflito).
+  - Qualquer conflito → nada é criado → 409 `Sala ocupada: Curso "X" em 05/10 08:00–12:00` (o primeiro conflito; num curso, as datas do horário do dia). O horário que termina à meia-noite sai `05/10 19:00–24:00` (`wallEndLabel`, decisão 004; SR-167); o dia do término só aparece quando passa da meia-noite (`05/10 08:00–07/10 17:30`).
 - **Excluir:** `scope=future` = esta e as próximas da série.
 
 ### Notícias (`news-router.ts`)
@@ -832,6 +851,7 @@ Testes do `pdfDoNavegador` (SR-125): `usecase/__tests__/export-pdf-navegador_tes
 - Lê o registro antes e depois em PATCH/PUT/DELETE de registro identificável pelo caminho.
 - Guarda só os campos alterados (até 40); na exclusão, guarda os preenchidos.
 - Ficam fora: `passwordHash` (vira `password: 'alterada'`), `token`, Bytes, `*Search`, `id` e as datas de controle.
+- Curso (decisão 008): o snapshot leva `schedule` ("Programação": os horários ativos, cada um como "06/10 08:00–12:00 AUDITORIO", juntos por ", " e cortados em 300 caracteres como todo texto) e `seats` ("Vagas"), além das colunas; `room` é o nome da sala principal.
 - Rota nova que edita um registro → acrescentar em `SNAPSHOTS`.
 
 **Frase** (`summary`, `lib/audit-sentence.ts`):
@@ -998,9 +1018,11 @@ Nomes como estão no `prisma/schema.prisma` (alguns em minúsculas). Detalhe de 
 | `PublicContact` | id, userDataId (único, cascade), title, order |
 | `UnimedBeneficiario` | id, userDataId (único), dataAdesao, tipoMovimento, tipoDependente, grauDependencia, cns, nomeMae, profissao, plano, matricula, empresa, contratante, titularId (UserData.id, sem FK), motivo, obs, createdBy, isDeleted |
 | `Convenio` | id, slug (único), name, title, subtitle, intro, logoUrl, priceLabelHeader, priceValueHeader, priceRows (Json), priceNote, documentsTitle, documents (Json), highlightsTitle, highlights (Json), aboutTitle, aboutText, isActive, order — sem soft-delete |
-| `course` | id, name, nameSearch, description, roomId (FK), startTime, endTime, status, price (Float), workloadHours, bannerUrl, bannerThumbUrl, eventNumber, minStudents, preEnrolled, waitlist, registrationDeadline, observations, isDeleted |
+| `course` | id, name, nameSearch, description, roomId? (FK, a sala principal, derivada da programação; null = nenhum horário em sala), seats? (vagas; null = capacidade da sala principal; CHECKs `course_seats_positive` e `course_seats_or_room`: vagas ou sala), startTime, endTime (o primeiro início e o último término da programação), status, price (Float), workloadHours, bannerUrl, bannerThumbUrl, eventNumber, minStudents, preEnrolled, waitlist, registrationDeadline, observations, isDeleted |
 | `CourseInstructor` | id, courseId, instructorId (FK→UserInstructor), title, category, isDeleted — único por (instrutor, curso) |
 | `CoursePhoto` | id, courseId, url, caption, isDeleted |
+| `CourseSession` | um horário da programação do curso (decisão 008, SR-162): id, courseId (FK), startTime, endTime (hora de parede; CHECK `CourseSession_time_order` fim > início e `CourseSession_same_day` no mesmo dia, no máximo à meia-noite seguinte), roomId? (FK→room) **ou** externalPlaceId? (FK→ExternalPlace) (CHECK `CourseSession_one_place`: exatamente um), isDeleted. FKs `Restrict`. Índices (roomId, startTime) e (courseId, startTime). Migrations em Cursos, "Programação, sala principal e vagas". Gravado só pelo `saveWithSchedule` |
+| `ExternalPlace` | local fora do Sindicato onde acontece parte de um curso (decisão 008, SR-162): id, name, nameSearch (trigger `ExternalPlace_fill_search`; único entre os ativos, índice parcial `ExternalPlace_nameSearch_active_key`), description? (texto livre, aparece no site), isDeleted |
 | `courseUserRegistration` | id, courseId, userDataId, confirmed, attended (null/true/false), isDeleted — única ativa por (curso, pessoa) |
 | `registrationFicha` | id, registrationId (único, cascade), data (Bytes), filename, mimeType |
 | `room` | id, name (único entre ativas), description, maxCapacity, addressId, isDeleted |
@@ -1045,7 +1067,7 @@ Nomes como estão no `prisma/schema.prisma` (alguns em minúsculas). Detalhe de 
 
 Todos recebem o `PrismaClient` e implementam o port de mesmo nome em `src/ports/external/`:
 - `createAddressAdapter`, `createAdminInviteAdapter`, `createBannerAdapter`, `createCompanyAdapter`, `createContactMessageAdapter`, `createConvenioAdapter`;
-- `createCourseAdapter`, `createDashboardAdapter`, `createExportAdapter`, `createFinanceAdapter`, `createGalleryAdapter`, `createInstructorAdapter`;
+- `createCourseAdapter`, `createDashboardAdapter`, `createExportAdapter`, `createExternalPlaceAdapter`, `createFinanceAdapter`, `createGalleryAdapter`, `createInstructorAdapter`;
 - `createMarketQuoteAdapter`, `createNewsAdapter`, `createNotificationAdapter` e `createNotificationPublisher` (os dois em `notification-adapter.ts`), `createPendingNotificationsAdapter`;
 - `createPropertyAdapter`, `createPublicContactAdapter`, `createRegistrationAdapter`, `createReportTemplateAdapter`, `createRoomAdapter`, `createRoomBookingAdapter`, `createRuleAdapter`;
 - `createSiteSettingsAdapter`, `createUnimedAdapter`, `createUserAdminAdapter`, `createUserDataAdapter` (`user-data.ts`), `createUserMergeAdapter` e `createUserRelationAdapter`.

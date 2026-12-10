@@ -6,6 +6,7 @@ import { sourceOf } from '../usecase/export/catalog/index.js';
 import type { ExportDataset } from '../usecase/export/datasets.js';
 import { visaoFiltersText } from '../usecase/export/visoes.js';
 import { createExportAdapter } from '../adapter/database/export-adapter.js';
+import { wallDayLabel, wallEndLabel, wallHm } from './brasilia-time.js';
 
 // Leitura do registro alvo de uma edição/exclusão, antes e depois da ação, para
 // a auditoria guardar o que mudou (lib/audit-diff.ts). Só rotas que mexem em UM
@@ -70,10 +71,36 @@ const byLastId = (model: string, args: Row = {}): Snapshot => (prisma, ids) =>
 
 const nameOnly = { select: { name: true } };
 
+/** "06/10 08:00–12:00 AUDITORIO": um horário da programação numa linha. */
+export function scheduleLine(s: {
+    startTime: Date;
+    endTime: Date;
+    room: { name: string } | null;
+    externalPlace: { name: string } | null;
+}): string {
+    const place = s.room?.name ?? s.externalPlace?.name ?? '';
+    return `${wallDayLabel(s.startTime)} ${wallHm(s.startTime)}–${wallEndLabel(s.endTime)} ${place}`.trim();
+}
+
+// A programação (decisão 008) entra como a lista de horários: a auditoria mostra
+// "Programação" antes e depois, como texto. `seats` vem sozinho, por ser coluna.
 const course: Snapshot = async (prisma, ids) => {
-    const c = await prisma.course.findUnique({ where: { id: ids[0] },
-include: { room: nameOnly } });
-    return named(c, { room: c?.room?.name ?? null }, ['roomId']);
+    const c = await prisma.course.findUnique({
+        where: { id: ids[0] },
+        include: {
+            room: nameOnly,
+            sessions: {
+                where: { isDeleted: false },
+                orderBy: { startTime: 'asc' },
+                select: { startTime: true,
+                    endTime: true,
+                    room: nameOnly,
+                    externalPlace: nameOnly },
+            },
+        },
+    });
+    return named(c, { room: c?.room?.name ?? null,
+        schedule: c ? c.sessions.map(scheduleLine) : null }, ['roomId', 'sessions']);
 };
 
 const registration: Snapshot = async (prisma, ids) => {
