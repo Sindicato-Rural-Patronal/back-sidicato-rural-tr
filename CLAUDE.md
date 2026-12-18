@@ -638,6 +638,8 @@ Os PDFs públicos da página `/documentos` do site (convenções trabalhistas, e
 - `changes` (no `PATCH`, no `DELETE` e no envio do PDF): `category` (o rótulo), `title`, `description`, `validFrom`, `validUntil`, `registrationNumber`, `protocolDate` (`AAAA-MM-DD`), `isPublished` e `file` (`"CCT 2026.pdf · 1,2 MB · 3f2a9c1b"`: o nome original, o tamanho e os 8 primeiros caracteres do SHA-256). Os bytes nunca entram. Rótulos na planilha: Categoria, Título, Descrição, Início da vigência, Fim da vigência, Nº de registro, Data de protocolo, No site e Arquivo (o painel tem a mesma lista).
 - O download público e o "Ver PDF" do painel não gravam linha (são leitura).
 
+Testes: `lib/__tests__/public-documents_test.ts`, `usecase/__tests__/public-document-usecases_test.ts` e `e2e/public-documents.e2e_test.ts`.
+
 ### Instrutores
 | Método | Path | O que faz | Auth |
 |---|---|---|---|
@@ -1323,6 +1325,7 @@ npm run prisma:generate    # regenerar o client
 - Aplicam as migrations com `migrate deploy` e limpam as tabelas entre os arquivos.
 - O banco vem do `DATABASE_TEST_URL` do comando; sem ele, do `.env.test`. Testes e migrations vão para o mesmo banco, então cada chat pode usar o seu.
 - O app dos E2E não registra o rate limit; para testar limites, use `createTestApp(prisma, { rateLimit: true })`.
+- O multipart do app dos E2E tem o mesmo limite do servidor, 15 MB por arquivo (até a SR-191 era o padrão do plugin, 1 MB).
 
 **CI** (`.github/workflows/ci.yml`, em `main` e `staging`):
 - Roda lint, tsc, unitários, "Schema × migrations" e E2E, com Postgres 16.

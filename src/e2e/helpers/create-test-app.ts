@@ -28,7 +28,8 @@ ajv: { customOptions: AJV_CUSTOM_OPTIONS } });
         credentials: true,
         methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     });
-    app.register(multipart);
+    // O mesmo limite do servidor (index.ts): 15 MB por arquivo.
+    app.register(multipart, { limits: { fileSize: 15 * 1024 * 1024 } });
     if (options.rateLimit) app.register(rateLimit, { global: false });
 
     registerAuditHooks(app, prisma);
