@@ -289,6 +289,8 @@ deletedAt: now },
                 });
             }
 
+            await moveBoardMemberships(t, keepId, removeId, now);
+
             const keepInstructor: { id: string } | null = await t.userInstructor.findFirst({
                 where: { userDataId: keepId },
                 select: { id: true },
@@ -331,6 +333,51 @@ data: fill });
                 movedProperties: movedProps.count,
                 movedRelations,
             };
+        });
+    }
+}
+
+/**
+ * Diretoria (decisão 009): os membros do cadastro removido passam para o que
+ * fica. Se o que fica já está no mesmo grupo da mesma gestão, o do removido é
+ * marcado como excluído (o índice parcial só permite um por grupo). Sem isso, um
+ * diretor com cadastro repetido sumiria do site depois da junção.
+ */
+async function moveBoardMemberships(t: PrismaClient, keepId: string, removeId: string, now: Date): Promise<void> {
+    const keepBoard: {
+ termId: string;
+section: string
+}[] = await t.boardMember.findMany({
+        where: { userDataId: keepId,
+isDeleted: false },
+        select: { termId: true,
+section: true },
+    });
+    const keepSlots = new Set(keepBoard.map(m => `${m.termId}:${m.section}`));
+    const removeBoard: {
+ id: string;
+termId: string;
+section: string
+}[] = await t.boardMember.findMany({
+        where: { userDataId: removeId,
+isDeleted: false },
+        select: { id: true,
+termId: true,
+section: true },
+    });
+    const duplicated = removeBoard.filter(m => keepSlots.has(`${m.termId}:${m.section}`)).map(m => m.id);
+    const moved = removeBoard.filter(m => !keepSlots.has(`${m.termId}:${m.section}`)).map(m => m.id);
+    if (duplicated.length > 0) {
+        await t.boardMember.updateMany({
+            where: { id: { in: duplicated } },
+            data: { isDeleted: true,
+deletedAt: now },
+        });
+    }
+    if (moved.length > 0) {
+        await t.boardMember.updateMany({
+            where: { id: { in: moved } },
+            data: { userDataId: keepId },
         });
     }
 }

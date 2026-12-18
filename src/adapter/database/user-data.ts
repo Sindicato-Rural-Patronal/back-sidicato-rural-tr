@@ -186,6 +186,11 @@ isDeleted: false },
                 data: marcar,
             });
 
+            // Diretoria (decisão 009): sai de todas as gestões, e do site.
+            await t.boardMember.updateMany({ where: { userDataId: id,
+isDeleted: false },
+data: marcar });
+
             // Estas duas não têm exclusão lógica: a linha some mesmo.
             await t.publicContact.deleteMany({ where: { userDataId: id } });
             await t.companyMember.deleteMany({ where: { userDataId: id } });
