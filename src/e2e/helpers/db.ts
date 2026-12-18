@@ -26,10 +26,13 @@ export function createTestPrisma(): PrismaClient {
  * uma rodada sobrava para a próxima. `ReportTemplate` também não tem FK.
  * `ExternalPlace` só é apontado (pelos horários), não aponta para nada: também
  * vai na lista.
+ * `BoardTerm` (diretoria, decisão 009) também: só os membros apontam para ela.
  */
 export async function cleanDatabase(prisma: PrismaClient): Promise<void> {
     await prisma.$executeRawUnsafe(`
         TRUNCATE TABLE
+            "BoardMember",
+            "BoardTerm",
             "CourseSession",
             "ExternalPlace",
             "RoomBooking",
