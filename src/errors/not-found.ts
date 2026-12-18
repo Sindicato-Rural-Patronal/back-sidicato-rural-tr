@@ -226,3 +226,14 @@ export class BoardMemberNotFoundError extends NotFoundError {
         this.name = 'BoardMemberNotFoundError';
     }
 }
+
+/**
+ * Documento do site inexistente ou excluído (decisão 012). Também
+ * "O documento ainda não tem PDF." no "Ver PDF" do painel.
+ */
+export class PublicDocumentNotFoundError extends NotFoundError {
+    constructor(message = 'Documento não encontrado.') {
+        super(message);
+        this.name = 'PublicDocumentNotFoundError';
+    }
+}

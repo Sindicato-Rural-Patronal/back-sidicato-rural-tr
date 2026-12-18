@@ -29,3 +29,18 @@ export const publicLookupRateLimit = {
 timeWindow: '1 minute',
 errorResponseBuilder: tooManyRequests },
 };
+
+/** Download do PDF de documento do site (decisão 012): o 304 também conta. */
+export const PUBLIC_DOWNLOAD_LIMIT = 60;
+
+function tooManyDownloads(_req: FastifyRequest, context: { statusCode: number }) {
+    const err = new Error('Muitos downloads seguidos. Aguarde um minuto e tente de novo.') as Error & {statusCode: number;};
+    err.statusCode = context.statusCode;
+    return err;
+}
+
+export const publicDownloadRateLimit = {
+    rateLimit: { max: PUBLIC_DOWNLOAD_LIMIT,
+timeWindow: '1 minute',
+errorResponseBuilder: tooManyDownloads },
+};

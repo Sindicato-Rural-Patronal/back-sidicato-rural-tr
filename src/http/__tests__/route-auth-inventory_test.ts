@@ -16,6 +16,8 @@ const ROTAS_PUBLICAS: Record<string, string> = {
     'POST /auth/login': 'é o login; limite próprio de 10 em 5 min',
     'GET /banners': 'carrossel da home',
     'GET /board': 'diretoria atual da página Sobre: nome, cargo e, se ligada, a foto',
+    'GET /public-documents': 'documentos publicados do site; sem o conteúdo nem quem enviou',
+    'GET /public-documents/:id/file': 'PDF de documento publicado; rascunho e excluído dão 404; limite por IP',
     'GET /contacts': '"Nossa Equipe": nome, e-mail e telefone publicados de propósito pelo painel',
     'POST /contacts/message': 'formulário de contato; limite por IP',
     'GET /convenios': 'menu do site',
