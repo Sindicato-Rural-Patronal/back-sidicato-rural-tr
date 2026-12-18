@@ -81,7 +81,7 @@ Exceções conhecidas à regra "Prisma só no adapter":
 1. *Antes de excluir*, barra só o que ainda está vivo e vai acontecer: sala presa por curso/reserva que não terminou, regra presa por administrador ativo. Registro já excluído ou coisa que já passou nunca barra.
 2. *Ao excluir*, o que só existe por causa do registro cai junto, na mesma transação. Ex.: excluir pessoa leva login, convite não usado, inscrições ativas, escala de instrutor, Unimed, propriedades, relações, contato público, vínculos com empresas e os lugares dela na diretoria; excluir a gestão da diretoria leva os membros.
 
-Nada disso é apagado de verdade; só sai das telas. Têm `isDeleted`: UserAdmin, UserData, UserInstructor, CourseInstructor, course, CoursePhoto, CourseSession, ExternalPlace, room, RoomBooking, News, courseUserRegistration, Property, Banner, ContactMessage, UserRelation, UnimedBeneficiario, Company, ReportTemplate, BoardTerm, BoardMember e os modelos de categoria, caixa, lançamento, recorrência e forma de pagamento do financeiro. Todos esses têm `isDeleted` + `deletedAt`.
+Nada disso é apagado de verdade; só sai das telas. Têm `isDeleted`: UserAdmin, UserData, UserInstructor, CourseInstructor, course, CoursePhoto, CourseSession, ExternalPlace, room, RoomBooking, News, courseUserRegistration, Property, Banner, ContactMessage, UserRelation, UnimedBeneficiario, Company, ReportTemplate, BoardTerm, BoardMember, PublicDocument e os modelos de categoria, caixa, lançamento, recorrência e forma de pagamento do financeiro. Todos esses têm `isDeleted` + `deletedAt`.
 
 **Valor único + soft-delete.** Um `@unique` cheio conta as linhas excluídas e prende o valor para sempre. Há duas saídas:
 - **Índice parcial** `WHERE "isDeleted" = false`, quando o valor deve voltar a ficar livre: CPF de pessoa, inscrição ativa no curso, `UserAdmin.username`, nome da sala, CNPJ de empresa, nome do modelo de relatório da equipe (por conjunto, sem diferenciar maiúsculas), nome do local externo (pelo `nameSearch`, sem acento nem maiúscula), membro da diretoria por (gestão, grupo, pessoa). Vai na migration (não dá para escrever no schema).
@@ -110,7 +110,7 @@ Conferência de conflito em use case enxerga só os ativos; sem uma das duas sa�
 - Imagem pública passa por `validateImageUpload` (JPG, PNG, WEBP ou GIF, até 15 MB) e é regravada pelo sharp antes do bucket. Vale para capa de curso, notícia, banner, galeria da home e logo de convênio.
 - O logo de parceiro também passa pelo sharp, mas com lista própria: só JPG, PNG e WEBP.
 - Exceções, que ainda vão como chegaram (só validadas): o avatar e a foto da galeria do curso.
-- PDF de ficha de inscrição e comprovante do financeiro ficam **no banco** (`Bytes`), nunca em bucket.
+- PDF de ficha de inscrição, comprovante do financeiro e PDF dos documentos do site ficam **no banco** (`Bytes`, em tabela à parte do registro), nunca em bucket. O do documento do site é o único servido sem login: só publicado, com ETag e limite por IP (decisão 012), e passa por `validatePdfUpload` (`lib/pdf-upload.ts`: a assinatura `%PDF-`, o `%%EOF` e o tamanho).
 
 ## Autenticação e permissões
 
@@ -164,7 +164,7 @@ O teste de inventário (`http/__tests__/route-auth-inventory_test.ts`) monta tod
 - **`PATCH /admin/me`:** 10 a cada 5 min.
 - **Exportação** (`GET`/`POST /admin/export/:dataset`): 30/min, cada rota e método contando separado. O excesso responde 429 `{ error: "Muitas exportações seguidas. Aguarde um minuto e tente de novo." }`. O catálogo não tem limite próprio.
 - **Documentos do navegador** (`POST /admin/export/documents/:kind`): 30/min, contando à parte das exportações → 429 `{ error: "Muitos documentos seguidos. Aguarde um minuto e tente de novo." }`.
-- **Rotas públicas** (`http/lib/public-rate-limit.ts`): inscrição (`register-by-cpf`, `register-full`) e `POST /contacts/message` com 10/min; `POST /users/lookup-cpf` com 20/min.
+- **Rotas públicas** (`http/lib/public-rate-limit.ts`): inscrição (`register-by-cpf`, `register-full`) e `POST /contacts/message` com 10/min; `POST /users/lookup-cpf` com 20/min; o download do PDF de documento do site (`GET /public-documents/:id/file`) com 60/min → 429 `Muitos downloads seguidos. Aguarde um minuto e tente de novo.`.
 - Cada rota conta separado. O excesso nas rotas públicas responde 429 `{ error: "Muitas tentativas seguidas. Aguarde um minuto e tente de novo." }`; no login, a mensagem padrão do plugin.
 - **Por CPF** (`lib/cpf-attempt-limiter.ts`, na memória do processo): 5 erros na última hora para o mesmo CPF, somando a consulta, o `register-by-cpf` e o `register-full`, → 429 "Muitas tentativas com este CPF. Aguarde uma hora ou procure o Sindicato.", até com o par certo. Conta erro também para CPF sem cadastro, para o 429 não revelar quem tem. Ver Inscrições.
 
@@ -209,7 +209,7 @@ Classes (`src/errors/`; as bases aceitam mensagem opcional e são usadas direto 
 | `ForbiddenError` (`auth.ts`, estende `Error`) | mensagem por parâmetro (padrão "Sem permissão para esta ação.") |
 | `BusinessRuleError` (`business-rule.ts`) | `RoomAlreadyBookedError` (mensagem por parâmetro: "Sala ocupada: …" na reserva, "No dia …, a sala … está ocupada: …" no curso), `RegistrationsUnavailableError` "Inscrições indisponíveis para este curso.", `RegistrationDeadlinePassedError` "Prazo de inscrição encerrado.", `CourseFullError` "Curso lotado — sem vagas disponíveis.", `IdentityNotConfirmedError` "Não foi possível confirmar seu cadastro pelo site. Procure o Sindicato para fazer a inscrição.", `ClosedMonthError` "O mês MM/AAAA está fechado no caixa "X". Reabra o mês para mudar lançamentos dele." (ver Financeiro) |
 | `ConflictError` (`conflict.ts`, 20 filhas) | `CpfAlreadyInUseError` "CPF já cadastrado para outra pessoa.", `RgAlreadyInUseError`, `RuleInUseError`, `RoomNameAlreadyExistsError`, `RoomHasCoursesError`, `RoomHasBookingsError`, `UsernameAlreadyExistsError`, `AdminAccountAlreadyExistsError`, `CourseRegistrationAlreadyExistsError` "Esta pessoa já está inscrita neste curso." (as duas inscrições públicas), `InstructorAlreadyExistsError`, `InstructorAlreadyAssignedError`, `UnimedBeneficiarioAlreadyExistsError`, `ConvenioSlugAlreadyExistsError`, `CompanyCnpjAlreadyExistsError`, `PublicContactAlreadyExistsError`, `CompanyMemberAlreadyExistsError`, `MergeDifferentCpfError`, `MergeBothHaveLoginError`, `FinanceNumberInUseError` "O número 123 já é de outro lançamento." / "… de um lançamento excluído.", `BoardMemberAlreadyExistsError` "Esta pessoa já está neste grupo da gestão." |
-| `NotFoundError` (`not-found.ts`, 32 filhas) | `CourseNotFoundError` "Course not found", `UserNotFoundError`, `UserDataNotFoundError` "Invalid userDataId: user not found", `AdminNotFoundError`, `NewsNotFoundError`, `RoomNotFoundError`, `RuleNotFoundError`, `RoleNotFoundError`, `PermissionRuleNotFoundError`, `RegistrationNotFoundError`, `PhotoNotFoundError`, `UserRelationNotFoundError`, `PropertyNotFoundError`, `AddressNotFoundError` "CEP not found", `InstructorNotFoundError`, `ContactMessageNotFoundError`, `BannerNotFoundError`, `MarketQuoteNotFoundError`, `AdminInviteInvalidError` "Convite inválido, expirado ou já utilizado.", `FinanceCategoryNotFoundError`, `FinanceTransactionNotFoundError`, `UnimedBeneficiarioNotFoundError`, `GalleryAlbumNotFoundError`, `GalleryPhotoNotFoundError`, `ConvenioNotFoundError`, `CompanyNotFoundError`, `PublicContactNotFoundError`, `CompanyMemberNotFoundError`, `RoomBookingNotFoundError`, `CpfPhoneNotFoundError` "Não encontramos cadastro com este CPF e telefone.", `BoardTermNotFoundError` "Gestão não encontrada.", `BoardMemberNotFoundError` "Membro não encontrado." |
+| `NotFoundError` (`not-found.ts`, 33 filhas) | `CourseNotFoundError` "Course not found", `UserNotFoundError`, `UserDataNotFoundError` "Invalid userDataId: user not found", `AdminNotFoundError`, `NewsNotFoundError`, `RoomNotFoundError`, `RuleNotFoundError`, `RoleNotFoundError`, `PermissionRuleNotFoundError`, `RegistrationNotFoundError`, `PhotoNotFoundError`, `UserRelationNotFoundError`, `PropertyNotFoundError`, `AddressNotFoundError` "CEP not found", `InstructorNotFoundError`, `ContactMessageNotFoundError`, `BannerNotFoundError`, `MarketQuoteNotFoundError`, `AdminInviteInvalidError` "Convite inválido, expirado ou já utilizado.", `FinanceCategoryNotFoundError`, `FinanceTransactionNotFoundError`, `UnimedBeneficiarioNotFoundError`, `GalleryAlbumNotFoundError`, `GalleryPhotoNotFoundError`, `ConvenioNotFoundError`, `CompanyNotFoundError`, `PublicContactNotFoundError`, `CompanyMemberNotFoundError`, `RoomBookingNotFoundError`, `CpfPhoneNotFoundError` "Não encontramos cadastro com este CPF e telefone.", `BoardTermNotFoundError` "Gestão não encontrada.", `BoardMemberNotFoundError` "Membro não encontrado.", `PublicDocumentNotFoundError` "Documento não encontrado." |
 | `TooManyAttemptsError` (`too-many-attempts.ts`, estende `Error`, `statusCode = 429`) | "Muitas tentativas com este CPF. Aguarde uma hora ou procure o Sindicato." |
 | `ValidationError` (`validation.ts`, estende `Error`) | mensagem obrigatória → 400 |
 
@@ -543,6 +543,100 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 - **`priceRows`:** `[{ label (1–60), priceCents (0–100.000.000) }]`, no máximo 60 linhas.
 - **`documents` e `highlights`:** `string[]` de itens com 1 a 160 caracteres, no máximo 40.
 - **Textos opcionais:** `""` vira null.
+
+### Documentos do site (`public-document-router.ts`, decisão 012, parte A)
+Os PDFs públicos da página `/documentos` do site (convenções trabalhistas, estatuto, demarcação de terras e o folder institucional), cadastrados no painel em "Documentos do site". O PDF fica **no banco** (`PublicDocumentFile.data`, tabela à parte do documento), então entra no backup, e rascunho ou documento excluído dão 404 de verdade. As permissões são as de banner: nenhuma permissão nova.
+
+| Método | Path | O que faz | Auth |
+|---|---|---|---|
+| `GET` | `/public-documents` | os publicados, por categoria, sem o conteúdo (abaixo); nada publicado → `{ groups: [] }`, sempre 200 | Pública |
+| `GET` | `/public-documents/:id/file` | o PDF publicado (cabeçalhos abaixo); 60/min por IP | Pública |
+| `GET` | `/admin/public-documents` | todos os não excluídos (com os rascunhos), sem o conteúdo, na ordem do site; sem paginação (no máximo 200) | `READ_BANNER` |
+| `GET` | `/admin/public-documents/:id/file` | o PDF para conferir, mesmo em rascunho; `Cache-Control: no-store` | `READ_BANNER` |
+| `POST` | `/admin/public-documents` | JSON `{ category, title, description?, validFrom?, validUntil?, registrationNumber?, protocolDate?, isPublished? }` → 201 com o documento, ainda sem PDF (`status: NO_FILE`); `isPublished` ausente = `false` | `CREATE_BANNER` |
+| `POST` | `/admin/public-documents/:id/file` | multipart, campo `file`: envia ou troca o PDF → 200 com o documento | `UPDATE_BANNER` |
+| `PATCH` | `/admin/public-documents/:id` | os mesmos campos, todos opcionais; `null` limpa os opcionais (descrição, datas e nº de registro); corpo vazio → 200 sem mudança | `UPDATE_BANNER` |
+| `DELETE` | `/admin/public-documents/:id` | soft → 204 (o PDF fica no banco); nada barra a exclusão | `DELETE_BANNER` |
+
+- **O PDF vai numa segunda chamada**, como o logo do convênio e as fotos da galeria: o diálogo do painel cria o documento e depois envia o arquivo. Se o envio falhar, o documento fica sem PDF (`NO_FILE`).
+- **Trocar o PDF regrava a linha** de `PublicDocumentFile`: o PDF antigo não fica guardado (é documento público, com o original fora do sistema). A troca aparece na Auditoria.
+- **Ordem** (site e painel): as categorias na ordem da lista fixa; dentro da categoria, `validFrom` do mais novo para o mais antigo (sem data por último), depois o título, depois o mais antigo cadastrado. Não há rota de ordenar.
+
+**Categorias** (`category`; lista fixa em `lib/document-categories.ts`, `enum` no Swagger), na ordem do site: `CONVENCOES` "Convenções trabalhistas", `ESTATUTO` "Estatuto", `DEMARCACAO` "Demarcação de terras", `INSTITUCIONAL` "Institucional". Acrescentar uma categoria é uma linha no código, sem migration (a eleição da decisão 011 vai acrescentar `EDITAIS`). A API aceita todos os campos opcionais em qualquer categoria; é o painel que mostra a vigência, o nº de registro e o protocolo só nas convenções.
+
+**`GET /public-documents`** (público):
+
+```json
+{ "groups": [ { "category": "CONVENCOES", "label": "Convenções trabalhistas", "documents": [
+  { "id": "…", "title": "Convenção coletiva 2026/2027", "description": null,
+    "validFrom": "2026-05-01", "validUntil": "2027-04-30", "isCurrent": true,
+    "registrationNumber": "MR002811/2025", "protocolDate": "2025-06-10",
+    "file": { "name": "convencao-coletiva-2026-2027.pdf", "size": 1234567,
+              "url": "/public-documents/…/file?v=3f2a9c1b7e04" } } ] } ] }
+```
+
+- Grupos na ordem da lista fixa; grupo sem documento publicado não vem. Documento publicado sempre tem PDF (publicar sem PDF é recusado).
+- Datas em `AAAA-MM-DD` (data pura, decisão 004), ou `null`.
+- `isCurrent` = tem as duas datas e hoje (`todayWallDay()`, o dia de Brasília) está entre elas, contando o primeiro e o último dia.
+- `file.name` = o título sem acento, em minúsculas, com o que não é letra nem número trocado por hífen, até 80 caracteres, mais `.pdf` ("Convenção coletiva 2026/2027" → `convencao-coletiva-2026-2027.pdf`; título sem letra nem número → `documento.pdf`). **O nome original do arquivo não sai**: pode trazer dado pessoal.
+- `file.url` é o caminho na API (o site põe o prefixo da API, `/api`). `v` = os 12 primeiros caracteres do SHA-256 do PDF: o link muda quando o arquivo é trocado.
+- **Nada mais sai.** Cada documento tem exatamente `id`, `title`, `description`, `validFrom`, `validUntil`, `isCurrent`, `registrationNumber`, `protocolDate` e `file` (`name`, `size`, `url`): nem quem enviou, nem o nome original, nem o SHA-256 inteiro, nem as datas de cadastro. O schema da resposta lista só esses.
+
+**`GET /public-documents/:id/file`** (público):
+- **200:** o PDF, com `Content-Type: application/pdf`, `Content-Disposition: inline; filename="<file.name>"`, `Cache-Control: public, max-age=3600`, `ETag: "<sha256>"` (o SHA-256 inteiro, em hexadecimal, entre aspas) e `X-Content-Type-Options: nosniff`.
+- **304:** `If-None-Match` com a ETag (sozinha, numa lista separada por vírgula, com ou sem `W/`, ou `*`) → 304 sem corpo, com `ETag` e `Cache-Control`. O PDF nem é lido do banco.
+- **404** `Documento não encontrado.`: rascunho, excluído, sem PDF ou inexistente.
+- **429** `Muitos downloads seguidos. Aguarde um minuto e tente de novo.`: mais de 60 por minuto do mesmo IP (o 304 também conta).
+- O `?v=` é ignorado: só serve para mudar o link.
+- `inline` abre o leitor de PDF do navegador; o botão "Baixar" do site usa `<a download>`.
+
+**`GET /admin/public-documents/:id/file`** (painel): os mesmos cabeçalhos do 200, mas com `Cache-Control: no-store` e sem ETag nem 304. Documento inexistente ou excluído → 404 `Documento não encontrado.`; sem PDF → 404 `O documento ainda não tem PDF.`. Ver o PDF não grava linha na Auditoria.
+
+**O documento no painel** (resposta da lista, do `POST`, do `PATCH` e do envio do PDF):
+
+```json
+{
+  "id": "…", "category": "CONVENCOES", "title": "Convenção coletiva 2026/2027", "description": null,
+  "validFrom": "2026-05-01", "validUntil": "2027-04-30", "registrationNumber": "MR002811/2025",
+  "protocolDate": "2025-06-10", "isPublished": true,
+  "status": "PUBLISHED", "isCurrent": true, "validityEnded": false,
+  "file": { "originalName": "CCT 2026-2027 assinada.pdf", "size": 1234567, "uploadedAt": "…" },
+  "createdById": "…", "updatedById": null, "createdAt": "…", "updatedAt": "…"
+}
+```
+
+- `status`: `PUBLISHED` (no site), `DRAFT` (rascunho com PDF) ou `NO_FILE` (rascunho ainda sem PDF).
+- `isCurrent` como no site; `validityEnded` = o fim da vigência é antes de hoje (só informa).
+- `file` = `null` enquanto não há PDF. `createdById`/`updatedById` = o `UserAdmin.id` de quem criou e de quem mudou por último (null enquanto ninguém mudou).
+
+**Validações** (use case com Zod e `safeParse`; o PDF em `lib/pdf-upload.ts`, `validatePdfUpload`; o que o Ajv pega antes responde com a mensagem dele):
+
+| Regra | Resposta |
+|---|---|
+| Obrigatórios no `POST`: `category` e `title` | 400 do Ajv (`Informe o campo "title".`) |
+| `category` fora da lista | 400 do Ajv `Valor não aceito em "category".` |
+| Título: pontas aparadas e espaços do meio juntados; de 3 a 150 letras | 400 `Dê um título ao documento (de 3 a 150 letras).` |
+| Descrição: pontas aparadas; `""` vira null; até 300 letras | 400 `A descrição pode ter até 300 letras.` |
+| Nº de registro: pontas aparadas; `""` vira null; até 40 letras, texto livre ("não possui" fica vazio) | 400 `O nº de registro pode ter até 40 letras.` |
+| `validFrom`, `validUntil` e `protocolDate` em `AAAA-MM-DD` (dia que existe), ano de 1900 a 2999, gravadas como `T00:00:00.000Z` | 400 `Data inválida: use AAAA-MM-DD, com ano entre 1900 e 2999.` |
+| Fim da vigência antes do início (também no `PATCH` que muda só uma, comparando com a gravada; CHECK `PublicDocument_validity` no banco) | 400 `O fim da vigência precisa ser no mesmo dia do início ou depois.` |
+| Publicar sem PDF (`isPublished: true` no `POST`, ou no `PATCH` de um documento sem PDF) | 400 `Envie o PDF antes de publicar o documento.` |
+| Mais de 200 documentos não excluídos (ao criar) | 400 `O site aceita até 200 documentos.` |
+| Envio sem arquivo | 400 `Nenhum arquivo enviado.` |
+| Arquivo vazio | 400 `Arquivo vazio.` |
+| Mais de 10 MB (acima de 15 MB o próprio envio já barra, com 413) | 400 `O PDF pode ter até 10 MB. Reduza o arquivo e envie de novo.` |
+| `%PDF-` fora do primeiro 1 KB. O tipo declarado e a extensão não valem: quem decide é a assinatura | 400 `O arquivo não é um PDF. Envie o documento em PDF.` |
+| Sem `%%EOF` nos últimos 2 KB (arquivo cortado) | 400 `O PDF parece incompleto. Baixe o arquivo de novo e envie outra vez.` |
+| A soma dos PDFs dos documentos não excluídos passaria de 200 MB (sem contar o PDF que está sendo trocado; dois envios ao mesmo tempo passam um de cada vez, com a trava `pg_advisory_xact_lock`) | 409 `O espaço dos documentos do site acabou (200 MB). Exclua um documento antigo ou reduza o PDF.` |
+| Documento inexistente ou excluído (todas as rotas com `:id`) | 404 `Documento não encontrado.` |
+
+401 sem token e 403 sem a permissão, como em toda rota.
+
+**Auditoria:** entidade "Documento do site" (`documento do site`, masculino).
+- `Criou o documento do site "Convenção coletiva 2026/2027"`, `Editou o documento do site "…"` (o título de depois), `Excluiu o documento do site "…"`. Alvo = o título.
+- Envio do PDF: `Enviou o PDF do documento do site "…"`, ou `Trocou o PDF do documento do site "…"` quando já havia um (a frase sai do `changes` da linha).
+- `changes` (no `PATCH`, no `DELETE` e no envio do PDF): `category` (o rótulo), `title`, `description`, `validFrom`, `validUntil`, `registrationNumber`, `protocolDate` (`AAAA-MM-DD`), `isPublished` e `file` (`"CCT 2026.pdf · 1,2 MB · 3f2a9c1b"`: o nome original, o tamanho e os 8 primeiros caracteres do SHA-256). Os bytes nunca entram. Rótulos na planilha: Categoria, Título, Descrição, Início da vigência, Fim da vigência, Nº de registro, Data de protocolo, No site e Arquivo (o painel tem a mesma lista).
+- O download público e o "Ver PDF" do painel não gravam linha (são leitura).
 
 ### Instrutores
 | Método | Path | O que faz | Auth |
@@ -1126,6 +1220,8 @@ Nomes como estão no `prisma/schema.prisma` (alguns em minúsculas). Detalhe de 
 | `PublicContact` | id, userDataId (único, cascade), title, order |
 | `BoardTerm` | gestão da diretoria (decisão 009): id, name, startDate, endDate (data pura; CHECK `BoardTerm_dates`: fim ≥ início), isPublished, isDeleted |
 | `BoardMember` | id, termId (FK→BoardTerm), userDataId (FK→UserData), section (grupo, lista fixa em `lib/board-sections.ts`), position?, isSubstitute, showPhoto, order, isDeleted — único entre os ativos por (gestão, grupo, pessoa) |
+| `PublicDocument` | documento do site (decisão 012): id, category (lista fixa em `lib/document-categories.ts`), title, description?, validFrom?, validUntil? (data pura; CHECK `PublicDocument_validity`: fim ≥ início), registrationNumber?, protocolDate?, isPublished, createdById?/updatedById? (UserAdmin.id, sem FK), isDeleted |
+| `PublicDocumentFile` | o PDF do documento (1:1): id, documentId (único, FK→PublicDocument), originalName, size, sha256, data (Bytes), uploadedById? — sem soft-delete; a troca regrava a linha |
 | `UnimedBeneficiario` | id, userDataId (único), dataAdesao, tipoMovimento, tipoDependente, grauDependencia, cns, nomeMae, profissao, plano, matricula, empresa, contratante, titularId (UserData.id, sem FK), motivo, obs, createdBy, isDeleted |
 | `Convenio` | id, slug (único), name, title, subtitle, intro, logoUrl, priceLabelHeader, priceValueHeader, priceRows (Json), priceNote, documentsTitle, documents (Json), highlightsTitle, highlights (Json), aboutTitle, aboutText, isActive, order — sem soft-delete |
 | `course` | id, name, nameSearch, description, roomId? (FK, a sala principal, derivada da programação; null = nenhum horário em sala), seats? (vagas; null = capacidade da sala principal; CHECKs `course_seats_positive` e `course_seats_or_room`: vagas ou sala), startTime, endTime (o primeiro início e o último término da programação), status, price (Float), workloadHours, bannerUrl, bannerThumbUrl, eventNumber, minStudents, preEnrolled, waitlist, registrationDeadline, observations, isDeleted |
@@ -1179,7 +1275,7 @@ Todos recebem o `PrismaClient` e implementam o port de mesmo nome em `src/ports/
 - `createAddressAdapter`, `createAdminInviteAdapter`, `createBannerAdapter`, `createBoardAdapter`, `createCompanyAdapter`, `createContactMessageAdapter`, `createConvenioAdapter`;
 - `createCourseAdapter`, `createDashboardAdapter`, `createExportAdapter`, `createExternalPlaceAdapter`, `createFinanceAdapter`, `createGalleryAdapter`, `createInstructorAdapter`;
 - `createMarketQuoteAdapter`, `createNewsAdapter`, `createNotificationAdapter` e `createNotificationPublisher` (os dois em `notification-adapter.ts`), `createPendingNotificationsAdapter`;
-- `createPropertyAdapter`, `createPublicContactAdapter`, `createRegistrationAdapter`, `createReportTemplateAdapter`, `createRoomAdapter`, `createRoomBookingAdapter`, `createRuleAdapter`;
+- `createPropertyAdapter`, `createPublicContactAdapter`, `createPublicDocumentAdapter`, `createRegistrationAdapter`, `createReportTemplateAdapter`, `createRoomAdapter`, `createRoomBookingAdapter`, `createRuleAdapter`;
 - `createSiteSettingsAdapter`, `createUnimedAdapter`, `createUserAdminAdapter`, `createUserDataAdapter` (`user-data.ts`), `createUserMergeAdapter` e `createUserRelationAdapter`.
 
 Storage: `createStorageAdapter()` (`adapter/storage/factory.ts`) devolve o `SupabaseStorageAdapter`, que lê `SUPABASE_URL` e `SUPABASE_SECRET_KEY`.
