@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
     DOCUMENT_NO_SPACE,
     DOCUMENT_NOT_FOUND,
+    DOCUMENT_REPLACE_FORBIDDEN,
     type PublicDocumentInput,
     type PublicDocumentRepository,
     type PublicDocumentRow,
@@ -23,6 +24,7 @@ import { todayWallDay, wallDay } from '../lib/brasilia-time.js';
 import { normalizeBoardText, parsePureDate } from './board-usecases.js';
 import { PublicDocumentNotFoundError } from '../errors/not-found.js';
 import { ConflictError } from '../errors/conflict.js';
+import { ForbiddenError } from '../errors/auth.js';
 import { ValidationError } from '../errors/validation.js';
 
 // Documentos do site (decisão 012, parte A): as validações e as regras das
@@ -48,6 +50,7 @@ export const PUBLIC_DOCUMENT_MESSAGES = {
     noSpace: 'O espaço dos documentos do site acabou (200 MB). Exclua um documento antigo ou reduza o PDF.',
     noFile: 'O documento ainda não tem PDF.',
     category: 'Valor não aceito em "category".',
+    replaceForbidden: 'Trocar o PDF exige a permissão de editar banners.',
 } as const;
 
 /** Título: pontas aparadas, espaços do meio juntados, caractere de controle vira espaço. */
@@ -247,13 +250,29 @@ export class PublicDocumentUseCase {
         return { auditLabel: current.title };
     }
 
-    /** Envia ou troca o PDF. A conferência do arquivo vem antes de qualquer gravação. */
-    async uploadFile(id: string, data: Buffer, originalName: string, actorId: string | null): Promise<Result<{
+    /**
+     * O envio pode seguir? Roda antes de ler o arquivo: documento inexistente
+     * → 404; documento que já tem PDF, sem poder trocar (só CREATE_BANNER,
+     * SR-200) → 403. A palavra final é do `saveFile`, dentro da trava.
+     */
+    async checkUpload(id: string, canReplace: boolean): Promise<Error | null> {
+        const current = await this.repo.find(id);
+        if (!current) return new PublicDocumentNotFoundError();
+        if (current.file && !canReplace) return new ForbiddenError(PUBLIC_DOCUMENT_MESSAGES.replaceForbidden);
+        return null;
+    }
+
+    /**
+     * Envia ou troca o PDF. A conferência do arquivo vem antes de qualquer
+     * gravação. `canReplace` = quem envia pode trocar um PDF que já existe
+     * (UPDATE_BANNER).
+     */
+    async uploadFile(id: string, data: Buffer, originalName: string, actorId: string | null, canReplace: boolean): Promise<Result<{
         document?: AdminPublicDocument;
         auditLabel?: string;
     }>> {
-        const current = await this.repo.find(id);
-        if (!current) return { error: new PublicDocumentNotFoundError() };
+        const denied = await this.checkUpload(id, canReplace);
+        if (denied) return { error: denied };
         const invalid = validatePdfUpload(data);
         if (invalid) return { error: new ValidationError(invalid) };
         const sha256 = createHash('sha256').update(data).digest('hex');
@@ -261,9 +280,10 @@ export class PublicDocumentUseCase {
         const saved = await this.repo.saveFile(id, { originalName: name,
             size: data.length,
             sha256,
-            data }, actorId, PUBLIC_DOCUMENT_LIMITS.totalBytes);
+            data }, actorId, PUBLIC_DOCUMENT_LIMITS.totalBytes, canReplace);
         if (saved === DOCUMENT_NOT_FOUND) return { error: new PublicDocumentNotFoundError() };
         if (saved === DOCUMENT_NO_SPACE) return { error: new ConflictError(PUBLIC_DOCUMENT_MESSAGES.noSpace) };
+        if (saved === DOCUMENT_REPLACE_FORBIDDEN) return { error: new ForbiddenError(PUBLIC_DOCUMENT_MESSAGES.replaceForbidden) };
         return { document: this.admin(saved),
             auditLabel: saved.title };
     }

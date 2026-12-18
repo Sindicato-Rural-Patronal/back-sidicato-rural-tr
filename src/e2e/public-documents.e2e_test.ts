@@ -177,7 +177,7 @@ describe('acesso (item 1)', () => {
         expect((await upload(doc.id, pdf(), 'a.pdf', updateOnly)).statusCode).toBe(200);
     });
 
-    it('quem só tem CREATE_BANNER cria e envia o PDF, mas não edita nem publica (SR-200)', async () => {
+    it('quem só tem CREATE_BANNER cria e envia o primeiro PDF, mas não troca, não edita nem publica (SR-200)', async () => {
         const res = await call('POST', '/admin/public-documents', { category: 'ESTATUTO',
             title: 'Estatuto social' }, createOnly);
         expect(res.statusCode, res.body).toBe(201);
@@ -186,14 +186,36 @@ describe('acesso (item 1)', () => {
         expect(sent.statusCode, sent.body).toBe(200);
         expect(sent.json()).toMatchObject({ status: 'DRAFT',
             file: { originalName: 'estatuto.pdf' } });
-        // Trocar o PDF também passa: a rota é a mesma.
-        expect((await upload(doc.id, pdf('estatuto v2'), 'estatuto.pdf', createOnly)).statusCode).toBe(200);
-        // Publicar e editar seguem pedindo UPDATE_BANNER.
-        expect((await call('PATCH', `/admin/public-documents/${doc.id}`, { isPublished: true }, createOnly)).statusCode).toBe(403);
-        // Com o PDF enviado, quem tem UPDATE_BANNER publica.
-        expect((await call('PATCH', `/admin/public-documents/${doc.id}`, { isPublished: true }, updateOnly)).statusCode).toBe(200);
         const sentRow = await auditRow('POST', `/admin/public-documents/${doc.id}/file`);
         expect(sentRow.entity).toBe('Documento do site');
+
+        // Trocar o PDF que já existe pede UPDATE_BANNER, publicado ou não.
+        const replace = await upload(doc.id, pdf('estatuto v2'), 'estatuto v2.pdf', createOnly);
+        expect(replace.statusCode, replace.body).toBe(403);
+        expect(replace.json()).toEqual({ error: 'Trocar o PDF exige a permissão de editar banners.' });
+        const row = await prisma.publicDocumentFile.findUniqueOrThrow({ where: { documentId: doc.id } });
+        expect(row.sha256).toBe(sha(pdf('estatuto')));
+        // Publicar e editar seguem pedindo UPDATE_BANNER.
+        expect((await call('PATCH', `/admin/public-documents/${doc.id}`, { isPublished: true }, createOnly)).statusCode).toBe(403);
+        expect((await call('PATCH', `/admin/public-documents/${doc.id}`, { isPublished: true }, updateOnly)).statusCode).toBe(200);
+        expect((await upload(doc.id, pdf('estatuto v3'), 'estatuto v3.pdf', createOnly)).statusCode).toBe(403);
+        // Com UPDATE_BANNER, troca.
+        const swapped = await upload(doc.id, pdf('estatuto v3'), 'estatuto v3.pdf', updateOnly);
+        expect(swapped.statusCode, swapped.body).toBe(200);
+        expect(swapped.json().file.originalName).toBe('estatuto v3.pdf');
+    });
+
+    it('dois primeiros envios ao mesmo tempo, só com CREATE_BANNER: um grava, o outro leva 403', async () => {
+        const doc = await create({ title: 'Folder',
+category: 'INSTITUCIONAL' });
+        const results = await Promise.all([
+            upload(doc.id, pdf('a'), 'a.pdf', createOnly),
+            upload(doc.id, pdf('b'), 'b.pdf', createOnly),
+        ]);
+        expect(results.map(r => r.statusCode).sort()).toEqual([200, 403]);
+        const ok = results.find(r => r.statusCode === 200)!;
+        const row = await prisma.publicDocumentFile.findUniqueOrThrow({ where: { documentId: doc.id } });
+        expect(row.originalName).toBe(ok.json().file.originalName);
     });
 
     it('as duas rotas públicas abrem sem login', async () => {

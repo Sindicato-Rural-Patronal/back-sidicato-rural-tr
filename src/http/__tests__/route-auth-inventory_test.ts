@@ -45,7 +45,7 @@ const ROTAS_PUBLICAS: Record<string, string> = {
  * outras exigem todas as listadas; afrouxar uma rota assim exige mexer aqui.
  */
 const UMA_DAS_PERMISSOES: Record<string, string> = {
-    'POST /admin/public-documents/:id/file': 'CREATE_BANNER ou UPDATE_BANNER: quem só cria o documento do site também envia o PDF dele (SR-200)',
+    'POST /admin/public-documents/:id/file': 'CREATE_BANNER ou UPDATE_BANNER: quem só cria o documento do site envia o primeiro PDF; trocar um PDF que já existe pede UPDATE_BANNER, conferido no handler e dentro da trava do envio (SR-200)',
 };
 
 /** Rota pública que grava ou recebe CPF e fica sem limite próprio, com o motivo. */

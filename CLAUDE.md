@@ -555,11 +555,11 @@ Os PDFs públicos da página `/documentos` do site (convenções trabalhistas, e
 | `GET` | `/admin/public-documents` | todos os não excluídos (com os rascunhos), sem o conteúdo, na ordem do site; sem paginação (no máximo 200) | `READ_BANNER` |
 | `GET` | `/admin/public-documents/:id/file` | o PDF para conferir, mesmo em rascunho; `Cache-Control: no-store` | `READ_BANNER` |
 | `POST` | `/admin/public-documents` | JSON `{ category, title, description?, validFrom?, validUntil?, registrationNumber?, protocolDate?, isPublished? }` → 201 com o documento, ainda sem PDF (`status: NO_FILE`); `isPublished` ausente = `false` | `CREATE_BANNER` |
-| `POST` | `/admin/public-documents/:id/file` | multipart, campo `file`: envia ou troca o PDF → 200 com o documento | `CREATE_BANNER` **ou** `UPDATE_BANNER` (basta uma, SR-200) |
+| `POST` | `/admin/public-documents/:id/file` | multipart, campo `file`: envia ou troca o PDF → 200 com o documento | `CREATE_BANNER` **ou** `UPDATE_BANNER` (basta uma, SR-200); **trocar** um PDF que já existe pede `UPDATE_BANNER` |
 | `PATCH` | `/admin/public-documents/:id` | os mesmos campos, todos opcionais; `null` limpa os opcionais (descrição, datas e nº de registro); corpo vazio → 200 sem mudança | `UPDATE_BANNER` |
 | `DELETE` | `/admin/public-documents/:id` | soft → 204 (o PDF fica no banco); nada barra a exclusão | `DELETE_BANNER` |
 
-- **O PDF vai numa segunda chamada**, como o logo do convênio e as fotos da galeria: o diálogo do painel cria o documento e depois envia o arquivo. Se o envio falhar, o documento fica sem PDF (`NO_FILE`). Por isso o envio aceita `CREATE_BANNER` além de `UPDATE_BANNER` (SR-200): quem só cria também envia o PDF, e também troca o PDF de qualquer documento, inclusive de um publicado (a rota é a mesma). Publicar e editar continuam pedindo `UPDATE_BANNER`.
+- **O PDF vai numa segunda chamada**, como o logo do convênio e as fotos da galeria: o diálogo do painel cria o documento e depois envia o arquivo. Se o envio falhar, o documento fica sem PDF (`NO_FILE`). Por isso o envio aceita `CREATE_BANNER` além de `UPDATE_BANNER` (SR-200): quem só cria envia o **primeiro** PDF. Trocar o PDF de um documento que já tem arquivo, publicado ou não, pede `UPDATE_BANNER` → senão 403 `Trocar o PDF exige a permissão de editar banners.`, sem gravar. A conferência roda antes de ler o arquivo e de novo dentro da trava do envio (`saveFile`): dois primeiros envios ao mesmo tempo, de quem só tem `CREATE_BANNER`, gravam um e o outro leva o 403. Publicar e editar continuam pedindo `UPDATE_BANNER`.
 - **Trocar o PDF regrava a linha** de `PublicDocumentFile`: o PDF antigo não fica guardado (é documento público, com o original fora do sistema). A troca aparece na Auditoria.
 - **Ordem** (site e painel): as categorias na ordem da lista fixa; dentro da categoria, `validFrom` do mais novo para o mais antigo (sem data por último), depois o título, depois o mais antigo cadastrado. Não há rota de ordenar.
 
@@ -629,7 +629,8 @@ Os PDFs públicos da página `/documentos` do site (convenções trabalhistas, e
 | `%PDF-` fora do primeiro 1 KB. O tipo declarado e a extensão não valem: quem decide é a assinatura | 400 `O arquivo não é um PDF. Envie o documento em PDF.` |
 | Sem `%%EOF` nos últimos 2 KB (arquivo cortado) | 400 `O PDF parece incompleto. Baixe o arquivo de novo e envie outra vez.` |
 | A soma dos PDFs dos documentos não excluídos passaria de 200 MB (sem contar o PDF que está sendo trocado; dois envios ao mesmo tempo passam um de cada vez, com a trava `pg_advisory_xact_lock`) | 409 `O espaço dos documentos do site acabou (200 MB). Exclua um documento antigo ou reduza o PDF.` |
-| Documento inexistente ou excluído (todas as rotas com `:id`) | 404 `Documento não encontrado.` |
+| Trocar o PDF de um documento que já tem PDF, sem `UPDATE_BANNER` (só com `CREATE_BANNER`) | 403 `Trocar o PDF exige a permissão de editar banners.` (vem antes das conferências do arquivo; o arquivo nem é lido) |
+| Documento inexistente ou excluído (todas as rotas com `:id`) | 404 `Documento não encontrado.` (no envio do PDF, antes de ler o arquivo) |
 
 401 sem token e 403 sem a permissão, como em toda rota.
 

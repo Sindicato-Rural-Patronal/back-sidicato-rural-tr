@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
     DOCUMENT_NO_SPACE,
     DOCUMENT_NOT_FOUND,
+    DOCUMENT_REPLACE_FORBIDDEN,
     type PublicDocumentFileInput,
     type PublicDocumentInput,
     type PublicDocumentRepository,
@@ -11,6 +12,7 @@ import { PUBLIC_DOCUMENT_LIMITS, PUBLIC_DOCUMENT_MESSAGES, PublicDocumentUseCase
 import { PDF_UPLOAD_MESSAGES } from '../../lib/pdf-upload.js';
 import { PublicDocumentNotFoundError } from '../../errors/not-found.js';
 import { ConflictError } from '../../errors/conflict.js';
+import { ForbiddenError } from '../../errors/auth.js';
 
 // Documentos do site (decisão 012, parte A): as validações do use case, com um
 // repositório em memória.
@@ -70,9 +72,10 @@ class FakeRepo implements PublicDocumentRepository {
         return true;
     }
 
-    async saveFile(id: string, file: PublicDocumentFileInput) {
+    async saveFile(id: string, file: PublicDocumentFileInput, _actorId: string | null, _max: number, canReplace: boolean) {
         const row = await this.find(id);
         if (!row) return DOCUMENT_NOT_FOUND;
+        if (row.file && !canReplace) return DOCUMENT_REPLACE_FORBIDDEN;
         if (this.noSpace) return DOCUMENT_NO_SPACE;
         const next = { ...row,
             file: { originalName: file.originalName,
@@ -212,7 +215,7 @@ describe('editar', () => {
     it('publicar só com PDF', async () => {
         const id = await created();
         expect((await uc.update(id, { isPublished: true }, null)).error?.message).toBe(PUBLIC_DOCUMENT_MESSAGES.publishWithoutFile);
-        await uc.uploadFile(id, pdf, 'cct.pdf', null);
+        await uc.uploadFile(id, pdf, 'cct.pdf', null, true);
         const r = await uc.update(id, { isPublished: true }, null);
         expect(r.document?.status).toBe('PUBLISHED');
         // Tirar do site não pede PDF.
@@ -223,14 +226,14 @@ describe('editar', () => {
 describe('PDF', () => {
     it('confere o arquivo antes de gravar', async () => {
         const id = (await uc.create(base, null)).document!.id;
-        expect((await uc.uploadFile(id, Buffer.alloc(0), 'a.pdf', null)).error?.message).toBe(PDF_UPLOAD_MESSAGES.empty);
-        expect((await uc.uploadFile(id, Buffer.from('GIF89a %%EOF'), 'a.pdf', null)).error?.message).toBe(PDF_UPLOAD_MESSAGES.notPdf);
+        expect((await uc.uploadFile(id, Buffer.alloc(0), 'a.pdf', null, true)).error?.message).toBe(PDF_UPLOAD_MESSAGES.empty);
+        expect((await uc.uploadFile(id, Buffer.from('GIF89a %%EOF'), 'a.pdf', null, true)).error?.message).toBe(PDF_UPLOAD_MESSAGES.notPdf);
         expect(repo.rows.get(id)?.file).toBeNull();
     });
 
     it('grava com o SHA-256 e o nome original', async () => {
         const id = (await uc.create(base, null)).document!.id;
-        const r = await uc.uploadFile(id, pdf, '  CCT  assinada.pdf ', 'admin-1');
+        const r = await uc.uploadFile(id, pdf, '  CCT  assinada.pdf ', 'admin-1', true);
         expect(r.document?.file).toMatchObject({ originalName: 'CCT assinada.pdf',
             size: pdf.length });
         expect(repo.rows.get(id)?.file?.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -240,17 +243,60 @@ describe('PDF', () => {
     it('sem espaço → 409; documento inexistente → 404', async () => {
         const id = (await uc.create(base, null)).document!.id;
         repo.noSpace = true;
-        const r = await uc.uploadFile(id, pdf, 'a.pdf', null);
+        const r = await uc.uploadFile(id, pdf, 'a.pdf', null, true);
         expect(r.error).toBeInstanceOf(ConflictError);
         expect(r.error?.message).toBe(PUBLIC_DOCUMENT_MESSAGES.noSpace);
-        expect((await uc.uploadFile('nada', pdf, 'a.pdf', null)).error).toBeInstanceOf(PublicDocumentNotFoundError);
+        expect((await uc.uploadFile('nada', pdf, 'a.pdf', null, true)).error).toBeInstanceOf(PublicDocumentNotFoundError);
+    });
+
+    it('só CREATE_BANNER: envia o primeiro PDF, mas não troca (SR-200)', async () => {
+        const id = (await uc.create(base, null)).document!.id;
+        expect(await uc.checkUpload(id, false)).toBeNull();
+        const first = await uc.uploadFile(id, pdf, 'a.pdf', null, false);
+        expect(first.error).toBeUndefined();
+        expect(first.document?.status).toBe('DRAFT');
+
+        const denied = await uc.checkUpload(id, false);
+        expect(denied).toBeInstanceOf(ForbiddenError);
+        expect(denied?.message).toBe(PUBLIC_DOCUMENT_MESSAGES.replaceForbidden);
+        const replace = await uc.uploadFile(id, Buffer.from('%PDF-1.7\noutro\n%%EOF'), 'b.pdf', null, false);
+        expect(replace.error).toBeInstanceOf(ForbiddenError);
+        expect(repo.rows.get(id)?.file?.originalName).toBe('a.pdf');
+        // A permissão vem antes da conferência do arquivo.
+        expect((await uc.uploadFile(id, Buffer.alloc(0), 'c.pdf', null, false)).error).toBeInstanceOf(ForbiddenError);
+        // Com UPDATE_BANNER, troca.
+        expect((await uc.uploadFile(id, Buffer.from('%PDF-1.7\noutro\n%%EOF'), 'b.pdf', null, true)).document?.file?.originalName).toBe('b.pdf');
+        expect(await uc.checkUpload('nada', true)).toBeInstanceOf(PublicDocumentNotFoundError);
+    });
+
+    it('a recusa do saveFile (dentro da trava) também vira 403', async () => {
+        const id = (await uc.create(base, null)).document!.id;
+        // Outro envio gravou o PDF entre a conferência (que ainda viu o
+        // documento sem PDF) e a trava do saveFile.
+        await repo.saveFile(id, { originalName: 'outro.pdf',
+            size: pdf.length,
+            sha256: 'f'.repeat(64),
+            data: pdf }, null, Infinity, true);
+        const original = repo.find.bind(repo);
+        let calls = 0;
+        repo.find = async (x: string) => {
+            calls += 1;
+            const row = await original(x);
+            return calls === 1 && row ? { ...row,
+                file: null } : row;
+        };
+        const r = await uc.uploadFile(id, pdf, 'a.pdf', null, false);
+        expect(calls).toBe(2);
+        expect(r.error).toBeInstanceOf(ForbiddenError);
+        expect(r.error?.message).toBe(PUBLIC_DOCUMENT_MESSAGES.replaceForbidden);
+        expect(repo.rows.get(id)?.file?.originalName).toBe('outro.pdf');
     });
 
     it('"Ver PDF" do painel: sem PDF tem mensagem própria', async () => {
         const id = (await uc.create(base, null)).document!.id;
         expect((await uc.adminFile(id)).error?.message).toBe(PUBLIC_DOCUMENT_MESSAGES.noFile);
         expect((await uc.adminFile('nada')).error?.message).toBe('Documento não encontrado.');
-        await uc.uploadFile(id, pdf, 'a.pdf', null);
+        await uc.uploadFile(id, pdf, 'a.pdf', null, true);
         const r = await uc.adminFile(id);
         expect(r.fileName).toBe('convencao-coletiva-2026-2027.pdf');
         expect(r.data).toEqual(pdf);
@@ -258,7 +304,7 @@ describe('PDF', () => {
 
     it('o público só acha o publicado', async () => {
         const id = (await uc.create(base, null)).document!.id;
-        await uc.uploadFile(id, pdf, 'a.pdf', null);
+        await uc.uploadFile(id, pdf, 'a.pdf', null, true);
         expect(await uc.publishedFile(id)).toBeNull();
         await uc.update(id, { isPublished: true }, null);
         expect(await uc.publishedFile(id)).toMatchObject({ fileName: 'convencao-coletiva-2026-2027.pdf' });

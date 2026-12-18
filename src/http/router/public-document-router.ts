@@ -252,14 +252,16 @@ export async function publicDocumentRouter(fastify: FastifyInstance, prisma: Pri
         return reply.status(201).send(r.document);
     });
 
-    // Quem só cria (CREATE_BANNER) também envia o PDF do documento que criou
-    // (SR-200): o diálogo do painel cria e envia em seguida.
+    // Quem só cria (CREATE_BANNER) também envia o primeiro PDF do documento
+    // (SR-200): o diálogo do painel cria e envia em seguida. Trocar um PDF que
+    // já existe pede UPDATE_BANNER: conferido antes de ler o arquivo e, de
+    // novo, dentro da trava do saveFile.
     fastify.post('/admin/public-documents/:id/file', {
         config: { auth: requiresAny('CREATE_BANNER', 'UPDATE_BANNER') },
         schema: {
             tags,
             summary: 'Enviar ou trocar o PDF (multipart, campo `file`)',
-            description: `Até 10 MB; a assinatura do arquivo decide se é PDF.\n- 400: "Nenhum arquivo enviado.", "${PDF_UPLOAD_MESSAGES.empty}", "${PDF_UPLOAD_MESSAGES.tooBig}", "${PDF_UPLOAD_MESSAGES.notPdf}", "${PDF_UPLOAD_MESSAGES.truncated}".\n- 409: "${PUBLIC_DOCUMENT_MESSAGES.noSpace}".`,
+            description: `Até 10 MB; a assinatura do arquivo decide se é PDF.\n- 400: "Nenhum arquivo enviado.", "${PDF_UPLOAD_MESSAGES.empty}", "${PDF_UPLOAD_MESSAGES.tooBig}", "${PDF_UPLOAD_MESSAGES.notPdf}", "${PDF_UPLOAD_MESSAGES.truncated}".\n- 403: "${PUBLIC_DOCUMENT_MESSAGES.replaceForbidden}" (o documento já tem PDF e falta UPDATE_BANNER).\n- 409: "${PUBLIC_DOCUMENT_MESSAGES.noSpace}".`,
             consumes: ['multipart/form-data'],
             params: idParams,
             response: { 200: adminDocumentSchema,
@@ -267,11 +269,16 @@ export async function publicDocumentRouter(fastify: FastifyInstance, prisma: Pri
                 409: errorResponse },
         },
     }, async (req: FastifyRequest<{ Params: IdParams }>, reply) => {
+        const admin = adminOf(req);
+        const canReplace = admin.has('UPDATE_BANNER');
+        // Antes de ler o arquivo: não recebe 15 MB só para recusar.
+        const denied = await documents.checkUpload(req.params.id, canReplace);
+        if (denied) return sendError(reply, denied);
         const file = await req.file();
         if (!file) return reply.status(400).send({ error: 'Nenhum arquivo enviado.' });
         // Acima de 15 MB o @fastify/multipart para a leitura com 413.
         const data = await file.toBuffer();
-        const r = await documents.uploadFile(req.params.id, data, file.filename, adminOf(req).id);
+        const r = await documents.uploadFile(req.params.id, data, file.filename, admin.id, canReplace);
         if (r.error) return sendError(reply, r.error);
         setAuditLabel(req, r.auditLabel ?? null);
         return reply.send(r.document);

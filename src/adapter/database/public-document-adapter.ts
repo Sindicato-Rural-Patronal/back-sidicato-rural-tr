@@ -3,6 +3,7 @@ import { semRegistro } from './prisma-errors.js';
 import {
     DOCUMENT_NO_SPACE,
     DOCUMENT_NOT_FOUND,
+    DOCUMENT_REPLACE_FORBIDDEN,
     type PublicDocumentFileInput,
     type PublicDocumentInput,
     type PublicDocumentRepository,
@@ -132,14 +133,17 @@ export function createPublicDocumentAdapter(prisma: PrismaClient): PublicDocumen
             return count > 0;
         },
 
-        saveFile(id: string, file: PublicDocumentFileInput, actorId: string | null, maxTotalBytes: number) {
+        saveFile(id: string, file: PublicDocumentFileInput, actorId: string | null, maxTotalBytes: number, canReplace: boolean) {
             return prisma.$transaction(async tx => {
-                // Um envio de cada vez: a conta do espaço vale até o fim da transação.
+                // Um envio de cada vez: a conta do espaço e a conferência de "já tem
+                // PDF" valem até o fim da transação.
                 await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('public-documents-space'))`;
                 const doc = await tx.publicDocument.findFirst({ where: { id,
                     ...ACTIVE },
-                select: { id: true } });
+                select: { id: true,
+                    file: { select: { id: true } } } });
                 if (!doc) return DOCUMENT_NOT_FOUND;
+                if (doc.file && !canReplace) return DOCUMENT_REPLACE_FORBIDDEN;
                 const used = await tx.publicDocumentFile.aggregate({
                     _sum: { size: true },
                     where: { documentId: { not: id },
