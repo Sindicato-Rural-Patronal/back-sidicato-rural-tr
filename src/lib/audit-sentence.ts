@@ -37,6 +37,8 @@ g: 'm' },
 g: 'f' },
     'Curso': { noun: 'curso',
 g: 'm' },
+    'Diretoria': { noun: 'gestão da diretoria',
+g: 'f' },
     'Empresa': { noun: 'empresa',
 g: 'f' },
     'Endereço': { noun: 'endereço',
@@ -161,6 +163,14 @@ const SPECIAL: Record<string, Sentence> = {
     'POST /admin/public-contacts': l => (l ? `Adicionou contato público com o cargo ${q(l)}` : 'Adicionou um contato público'),
     'PATCH /admin/public-contacts/reorder': () => 'Reordenou os contatos públicos',
     'DELETE /admin/public-contacts/:id': l => (l ? `Tirou ${q(l)} dos contatos públicos` : 'Tirou uma pessoa dos contatos públicos'),
+
+    // Diretoria no site (decisão 009). Rótulo do membro: "JOAO DA SILVA — Presidente
+    // (Gestão 2024–2027)" (memberAuditLabel); do reorder, o nome da gestão. As
+    // gestões seguem a regra geral: "Criou a gestão da diretoria "…"".
+    'POST /admin/board-terms/:id/members': l => (l ? `Adicionou ${q(l)} à diretoria` : 'Adicionou uma pessoa à diretoria'),
+    'PATCH /admin/board-terms/:id/members/:id': l => (l ? `Editou ${q(l)} na diretoria` : 'Editou um membro da diretoria'),
+    'DELETE /admin/board-terms/:id/members/:id': l => (l ? `Tirou ${q(l)} da diretoria` : 'Tirou uma pessoa da diretoria'),
+    'PATCH /admin/board-terms/:id/members/reorder': fixed('Reordenou a diretoria'),
 
     // Empresas: vínculos e propriedades
     'POST /admin/companies/:id/members': fixed('Vinculou uma pessoa a uma empresa', 'Vinculou uma pessoa à empresa'),

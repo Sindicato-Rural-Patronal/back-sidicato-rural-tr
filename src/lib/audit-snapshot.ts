@@ -7,6 +7,8 @@ import type { ExportDataset } from '../usecase/export/datasets.js';
 import { visaoFiltersText } from '../usecase/export/visoes.js';
 import { createExportAdapter } from '../adapter/database/export-adapter.js';
 import { wallDayLabel, wallEndLabel, wallHm } from './brasilia-time.js';
+import { membersAuditText, pureDay } from './board.js';
+import { boardSectionLabel } from './board-sections.js';
 
 // Leitura do registro alvo de uma edição/exclusão, antes e depois da ação, para
 // a auditoria guardar o que mudou (lib/audit-diff.ts). Só rotas que mexem em UM
@@ -132,6 +134,66 @@ userData: nameOnly } })
 rule: a?.rules?.name ?? null }, ['rulesId', 'userDataId', 'rules', 'userData']))
         : Promise.resolve(null);
 
+// Diretoria (decisão 009). A gestão leva os membros ativos numa linha só, na
+// ordem do site ("Diretoria executiva: Presidente JOAO DA SILVA, …"): na
+// exclusão, a trilha mostra quem estava na gestão. As datas são data pura.
+const boardTerm: Snapshot = async (prisma, ids) => {
+    const t = await prisma.boardTerm.findUnique({
+        where: { id: ids[0] },
+        select: {
+            name: true,
+            startDate: true,
+            endDate: true,
+            isPublished: true,
+            members: {
+                where: { isDeleted: false,
+userData: { isDeleted: false } },
+                select: { section: true,
+position: true,
+isSubstitute: true,
+showPhoto: true,
+order: true,
+createdAt: true,
+                    userData: { select: { name: true,
+avatar: true } } },
+            },
+        },
+    });
+    if (!t) return null;
+    return {
+        name: t.name,
+        startDate: pureDay(t.startDate),
+        endDate: pureDay(t.endDate),
+        isPublished: t.isPublished,
+        members: membersAuditText(t.members.map(({ userData, ...m }) => ({ ...m,
+person: userData }))),
+    };
+};
+
+// O membro: o grupo pelo rótulo, a pessoa e a gestão pelo nome (no lugar dos ids).
+const boardMember: Snapshot = async (prisma, ids) => {
+    const m = await prisma.boardMember.findUnique({
+        where: { id: ids[ids.length - 1] },
+        select: { section: true,
+position: true,
+isSubstitute: true,
+showPhoto: true,
+order: true,
+            userData: nameOnly,
+term: nameOnly },
+    });
+    if (!m) return null;
+    return {
+        section: boardSectionLabel(m.section),
+        position: m.position,
+        isSubstitute: m.isSubstitute,
+        showPhoto: m.showPhoto,
+        order: m.order,
+        person: m.userData.name,
+        term: m.term.name,
+    };
+};
+
 // Chave: caminho com os ids trocados por ":id" (mesma de lib/audit-sentence.ts).
 const SNAPSHOTS: Record<string, Snapshot> = {
     // Pessoas, administradores, regras e instrutores
@@ -232,6 +294,8 @@ order: true } }),
 include: { userData: nameOnly } });
         return named(p, { person: p?.userData?.name ?? null }, ['userDataId', 'userData']);
     },
+    '/admin/board-terms/:id': boardTerm,
+    '/admin/board-terms/:id/members/:id': boardMember,
     '/admin/contacts/messages/:id': byFirstId('contactMessage'),
     '/admin/contacts/messages/:id/unread': byFirstId('contactMessage'),
     '/admin/site-settings': async prisma => {

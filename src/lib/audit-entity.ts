@@ -9,6 +9,8 @@ export function deriveAuditEntity(path: string): string {
     // Nos Lançamentos, o modelo da equipe é a visão da lista (decisão 007).
     if (p.startsWith('/admin/report-templates/finance-transactions')) return 'Visão da lista';
     if (p.startsWith('/admin/report-templates/')) return 'Modelo de relatório';
+    // Diretoria no site (decisão 009): gestões e membros.
+    if (p.includes('/board-terms')) return 'Diretoria';
     if (p.includes('/finance/categories')) return 'Categoria financeira';
     if (p.includes('/finance/accounts')) return 'Caixa';
     if (p.includes('/finance/transfers')) return 'Transferência';
