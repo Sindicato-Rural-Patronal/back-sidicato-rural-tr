@@ -85,6 +85,8 @@ export interface RegistrationRepository {
      * ainda estão sem marcar; retorna quantas mudaram.
      */
     setAttendedForUnmarked(courseId: string, attended: boolean): Promise<number>;
+    /** Observação da equipe (SR-197); null apaga. null = inscrição inexistente ou cancelada. */
+    setNotes(id: string, notes: string | null): Promise<courseUserRegistrationModel | null>;
     delete(id: string): Promise<boolean>;
     setFicha(registrationId: string, data: Buffer, filename: string, mimeType: string): Promise<void>;
     getFicha(registrationId: string): Promise<RegistrationFichaFile | null>;

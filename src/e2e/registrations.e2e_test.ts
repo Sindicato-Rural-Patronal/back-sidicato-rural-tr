@@ -556,9 +556,9 @@ totalPages: 1 });
             'F4 A CONFIRMAR',
             'F5 CONFIRMADA',
         ]);
-        // Os campos de cada inscrição são os de antes: nada entra nem sai.
+        // Os campos de cada inscrição: os de antes e a observação (SR-197).
         expect(Object.keys(body.data[0]).sort()).toEqual(
-            ['attended', 'confirmed', 'courseId', 'createdAt', 'ficha', 'id', 'userData', 'userDataId'],
+            ['attended', 'confirmed', 'courseId', 'createdAt', 'ficha', 'id', 'notes', 'userData', 'userDataId'],
         );
 
         // Vazio vale como ausente: o mesmo corpo, letra por letra.
@@ -674,5 +674,115 @@ nickname: string | null
             ['PESSOA COM APELIDO', 'ZEZINHO'],
             ['PESSOA SEM APELIDO', null],
         ]);
+    });
+});
+
+// SR-197: a observação da equipe na inscrição.
+describe('PATCH /admin/registrations/:registrationId (observação)', () => {
+    let courseId: string;
+    let registrationId: string;
+
+    const patch = (id: string, payload: unknown, auth: string | null = token) =>
+        app.inject({ method: 'PATCH',
+url: `/admin/registrations/${id}`,
+headers: auth ? bearer(auth) : {},
+payload: payload as Record<string, unknown> });
+
+    async function notesInList(): Promise<(string | null)[]> {
+        const res = await app.inject({ method: 'GET',
+url: `/admin/courses/${courseId}/registrations?limit=100`,
+headers: bearer(token) });
+        expect(res.statusCode, res.body).toBe(200);
+        return (res.json() as { data: { notes: string | null }[] }).data.map(r => r.notes);
+    }
+
+    async function auditRow(path: string) {
+        for (let i = 0; i < 60; i++) {
+            const row = await prisma.auditLog.findFirst({ where: { method: 'PATCH',
+path },
+orderBy: { createdAt: 'desc' } });
+            if (row) return row;
+            await new Promise(r => setTimeout(r, 50));
+        }
+        throw new Error('linha de auditoria não gravada');
+    }
+
+    beforeAll(async () => {
+        courseId = await courseWithSeats(5);
+        const p = await person('PESSOA COM OBSERVACAO');
+        const reg = await prisma.courseUserRegistration.create({ data: { courseId,
+userDataId: p.id } });
+        registrationId = reg.id;
+    });
+
+    it('grava o texto aparado, devolve { id, notes } e a lista traz o campo', async () => {
+        expect(await notesInList()).toEqual([null]);
+        const res = await patch(registrationId, { notes: '  Chega às 9h.\nPrecisa de rampa.  ' });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toEqual({ id: registrationId,
+notes: 'Chega às 9h.\nPrecisa de rampa.' });
+        expect(await notesInList()).toEqual(['Chega às 9h.\nPrecisa de rampa.']);
+    });
+
+    it('a auditoria diz a pessoa e mostra a observação de antes e de depois', async () => {
+        await prisma.$executeRawUnsafe('DELETE FROM "AuditLog" WHERE path = $1', `/admin/registrations/${registrationId}`);
+        const res = await patch(registrationId, { notes: 'Vem de carona.' });
+        expect(res.statusCode, res.body).toBe(200);
+        const row = await auditRow(`/admin/registrations/${registrationId}`);
+        expect(row).toMatchObject({ entity: 'Inscrição',
+targetLabel: 'PESSOA COM OBSERVACAO' });
+        expect(row.changes).toEqual([{ field: 'registrationNotes',
+before: 'Chega às 9h.\nPrecisa de rampa.',
+after: 'Vem de carona.' }]);
+        const list = await app.inject({ method: 'GET',
+url: '/admin/audit-logs?q=PESSOA%20COM%20OBSERVACAO',
+headers: bearer(token) });
+        expect((list.json() as { data: { summary: string }[] }).data[0].summary)
+            .toBe('Editou a observação da inscrição de "PESSOA COM OBSERVACAO"');
+    });
+
+    it('"", só espaços e null apagam', async () => {
+        for (const notes of ['', '   ', null]) {
+            await patch(registrationId, { notes: 'algo' });
+            const res = await patch(registrationId, { notes });
+            expect(res.statusCode, res.body).toBe(200);
+            expect(res.json()).toEqual({ id: registrationId,
+notes: null });
+        }
+        expect(await notesInList()).toEqual([null]);
+    });
+
+    it('400: mais de 500 letras e sem o campo; nada muda', async () => {
+        await patch(registrationId, { notes: 'fica' });
+        const long = await patch(registrationId, { notes: 'x'.repeat(501) });
+        expect(long.statusCode).toBe(400);
+        expect(long.json()).toEqual({ error: 'A observação pode ter até 500 letras.' });
+        const missing = await patch(registrationId, {});
+        expect(missing.statusCode).toBe(400);
+        expect(missing.json()).toEqual({ error: 'Informe o campo "notes".' });
+        expect(await notesInList()).toEqual(['fica']);
+        // 500 depois de aparar ainda vale.
+        const max = await patch(registrationId, { notes: ` ${'y'.repeat(500)} ` });
+        expect(max.statusCode, max.body).toBe(200);
+    });
+
+    it('inscrição cancelada ou inexistente → 404', async () => {
+        const p = await person('INSCRICAO CANCELADA OBS');
+        const reg = await prisma.courseUserRegistration.create({ data: { courseId,
+userDataId: p.id,
+isDeleted: true,
+deletedAt: new Date() } });
+        for (const id of [reg.id, '00000000-0000-4000-8000-000000000000']) {
+            const res = await patch(id, { notes: 'x' });
+            expect(res.statusCode).toBe(404);
+            expect(res.json()).toEqual({ error: 'Registration not found' });
+        }
+    });
+
+    it('401 sem token e 403 só com READ_COURSE', async () => {
+        expect((await patch(registrationId, { notes: 'x' }, null)).statusCode).toBe(401);
+        const denied = await patch(registrationId, { notes: 'x' }, readOnlyToken);
+        expect(denied.statusCode).toBe(403);
+        expect(denied.json()).toEqual({ error: 'Forbidden' });
     });
 });

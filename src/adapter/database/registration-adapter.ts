@@ -186,6 +186,16 @@ data: { confirmed } });
 data: { attended } });
     }
 
+    async setNotes(id: string, notes: string | null): Promise<courseUserRegistrationModel | null> {
+        try {
+            return await this.prisma.courseUserRegistration.update({ where: { id,
+isDeleted: false },
+data: { notes } });
+        } catch (e) {
+            return semRegistro(e, null);
+        }
+    }
+
     async setAttendedForUnmarked(courseId: string, attended: boolean): Promise<number> {
         const { count } = await this.prisma.courseUserRegistration.updateMany({
             where: { courseId,

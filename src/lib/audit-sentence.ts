@@ -127,6 +127,7 @@ const SPECIAL: Record<string, Sentence> = {
     'POST /courses/:id/register-by-cpf': l => (l ? `Inscreveu ${q(l)} em um curso` : 'Fez uma inscrição em curso'),
     'POST /courses/:id/register-full': l => (l ? `Inscreveu ${q(l)} em um curso` : 'Fez uma inscrição em curso'),
     'DELETE /admin/registrations/:id': fixed('Cancelou uma inscrição', 'Cancelou a inscrição de'),
+    'PATCH /admin/registrations/:id': fixed('Editou a observação de uma inscrição', 'Editou a observação da inscrição de'),
     'PATCH /admin/registrations/:id/confirm': fixed('Alterou a confirmação de uma inscrição', 'Alterou a confirmação da inscrição de'),
     'POST /admin/registrations/:id/ficha': fixed('Anexou a ficha de uma inscrição', 'Anexou a ficha de inscrição de'),
     'DELETE /admin/registrations/:id/ficha': fixed('Removeu a ficha de uma inscrição', 'Removeu a ficha de inscrição de'),

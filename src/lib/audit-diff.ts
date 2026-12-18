@@ -166,6 +166,8 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
     category: 'Categoria',
     account: 'Caixa',
     notes: 'Observações',
+    // Observação da equipe na inscrição (SR-197).
+    registrationNotes: 'Observação',
     // Modelo de relatório da equipe (SR-114).
     fields: 'Campos',
     format: 'Formato',

@@ -42,6 +42,8 @@ import {
     SetRegistrationAttendanceController,
     SetUnmarkedAttendanceController,
 } from '../controllers/course-attendance.js';
+import { SetRegistrationNotesUseCase } from '../../usecase/registration-notes.js';
+import { SetRegistrationNotesController } from '../controllers/registration-notes.js';
 import { errorResponse, paginationQuerystring, pagedResponse } from '../lib/swagger-schemas.js';
 import { publicFormRateLimit, publicLookupRateLimit } from '../lib/public-rate-limit.js';
 import { CpfAttemptLimiter } from '../../lib/cpf-attempt-limiter.js';
@@ -97,6 +99,9 @@ export async function registrationRouter(fastify: FastifyInstance, prisma: Prism
     );
     const setAttendanceController = new SetRegistrationAttendanceController(
         new SetRegistrationAttendanceUseCase(registrationRepository),
+    );
+    const setNotesController = new SetRegistrationNotesController(
+        new SetRegistrationNotesUseCase(registrationRepository),
     );
     const setUnmarkedAttendanceController = new SetUnmarkedAttendanceController(
         new SetUnmarkedAttendanceUseCase(courseRepository, registrationRepository),
@@ -344,6 +349,11 @@ nullable: true } } } },
                                             type: 'boolean',
                                             nullable: true,
                                             description: 'Presença: true presente, false faltou, null sem marcar',
+                                        },
+                                        notes: {
+                                            type: 'string',
+                                            nullable: true,
+                                            description: 'Observação da equipe (SR-197); null sem observação',
                                         },
                                         createdAt: { type: 'string' },
                                         userData: { type: 'object',
@@ -606,6 +616,51 @@ nullable: true },
             }>,
             res: FastifyReply,
         ) => setAttendanceController.handle(req, res),
+    );
+
+    // Observação da equipe na inscrição (SR-197). Só no painel.
+    fastify.patch(
+        '/admin/registrations/:registrationId',
+        {
+            config: { auth: requires('UPDATE_COURSE') },
+            schema: {
+                tags: ['Admin — Registrations'],
+                summary: 'Edit the team note of a registration',
+                description: '`notes`: texto livre da equipe, até 500 letras depois de aparar as pontas; `""`, só espaços ou `null` apagam. Inscrição inexistente ou cancelada → 404.',
+                params: {
+                    type: 'object',
+                    required: ['registrationId'],
+                    properties: { registrationId: { type: 'string' } },
+                },
+                body: {
+                    type: 'object',
+                    required: ['notes'],
+                    properties: { notes: { type: 'string',
+nullable: true } },
+                },
+                response: {
+                    200: {
+                        type: 'object',
+                        properties: {
+                            id: { type: 'string' },
+                            notes: { type: 'string',
+nullable: true },
+                        },
+                    },
+                    400: errorResponse,
+                    401: errorResponse,
+                    403: errorResponse,
+                    404: errorResponse,
+                },
+            },
+        },
+        (
+            req: FastifyRequest<{
+                Params: { registrationId: string };
+                Body: { notes: string | null };
+            }>,
+            res: FastifyReply,
+        ) => setNotesController.handle(req, res),
     );
 
     fastify.patch(

@@ -111,8 +111,11 @@ const registration: Snapshot = async (prisma, ids) => {
         include: { userData: nameOnly,
 course: nameOnly },
     });
+    // A observação (SR-197) sai como registrationNotes ("Observação"): `notes` já
+    // é "Observações" nas empresas e no Financeiro.
     return named(r, { person: r?.userData?.name ?? null,
-course: r?.course?.name ?? null }, ['userDataId', 'courseId', 'userData']);
+course: r?.course?.name ?? null,
+registrationNotes: r?.notes ?? null }, ['userDataId', 'courseId', 'userData', 'notes']);
 };
 
 const property: Snapshot = async (prisma, ids) => {
