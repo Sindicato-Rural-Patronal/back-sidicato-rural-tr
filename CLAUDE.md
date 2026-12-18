@@ -394,6 +394,100 @@ CNPJ é gravado só com dígitos e é único entre as empresas ativas → 409 "J
 | `PATCH` | `/admin/public-contacts/reorder` | `{ order: id[] }` com todos os ids | `UPDATE_USER` |
 | `PATCH` · `DELETE` | `/admin/public-contacts/:id` | editar cargo · remover | `UPDATE_USER` |
 
+### Diretoria (`board-router.ts`, decisão 009)
+A diretoria atual na página "Sobre nós" do site, configurada no painel (Configurações › Diretoria). Uma **gestão** (`BoardTerm`) é um mandato; um **membro** (`BoardMember`) é uma pessoa do cadastro numa gestão, com grupo, cargo, titular ou suplente, foto e ordem. As permissões são as de usuários, como em "Contatos públicos": nenhuma permissão nova.
+
+| Método | Path | O que faz | Auth |
+|---|---|---|---|
+| `GET` | `/board` | a gestão atual para o site (abaixo); sem gestão atual → `{ term: null, groups: [] }`, sempre 200. Só o limite global (não recebe nem devolve CPF) | Pública |
+| `GET` | `/admin/board-terms` | todas as gestões não excluídas, do início mais recente para o mais antigo (no empate, a criada por último primeiro), cada uma com os membros; sem paginação | `READ_USER` |
+| `POST` | `/admin/board-terms` | `{ name, startDate, endDate, isPublished? }` → 201 com a gestão (`members: []`); `isPublished` ausente = `false` (rascunho) | `UPDATE_USER` |
+| `PATCH` | `/admin/board-terms/:id` | `{ name?, startDate?, endDate?, isPublished? }` → 200 com a gestão; muda só o que vier; corpo vazio → 200 sem mudança | `UPDATE_USER` |
+| `DELETE` | `/admin/board-terms/:id` | soft, leva os membros → 204 | `DELETE_USER` |
+| `POST` | `/admin/board-terms/:id/members` | `{ userDataId, section, position?, isSubstitute?, showPhoto? }` → 201 com o membro; entra no fim da ordem | `UPDATE_USER` |
+| `PATCH` | `/admin/board-terms/:id/members/reorder` | `{ order: memberId[] }`, com todos os membros ativos da gestão, uma vez cada → 200 `{ message: 'ok' }` (`order` = a posição na lista). Registrada antes de `/:memberId` | `UPDATE_USER` |
+| `PATCH` | `/admin/board-terms/:id/members/:memberId` | `{ section?, position?, isSubstitute?, showPhoto? }` → 200 com o membro; corpo vazio → 200 sem mudança. A pessoa não muda: para trocar, tira e põe de novo. Trocar o grupo leva o membro para o fim da ordem | `UPDATE_USER` |
+| `DELETE` | `/admin/board-terms/:id/members/:memberId` | tira da gestão (soft) → 204. O cadastro da pessoa continua | `UPDATE_USER` |
+
+**Grupos** (`section`; lista fixa em `lib/board-sections.ts`, `enum` no Swagger), na ordem em que aparecem no site: `DIRETORIA` "Diretoria executiva", `CONSELHO_FISCAL` "Conselho fiscal", `DELEGADOS` "Delegados representantes". Acrescentar um grupo é uma linha no código, sem migration. Suplente é um campo do membro (`isSubstitute`), não um grupo: o suplente continua no grupo dele. A mesma pessoa pode estar em dois grupos da mesma gestão, mas não duas vezes no mesmo grupo.
+
+**Gestão atual** (`currentTerm` em `lib/board.ts`; é o que o site mostra):
+- entre as gestões não excluídas e **publicadas** (`isPublished`) cujo início já chegou (`startDate <= hoje`, o dia de Brasília, `todayWallDay()`), vale a de **início mais recente**; no empate, a criada por último. Nenhuma → o site não mostra a seção.
+- **O fim do mandato não tira a gestão do site** (mandato prorrogado). O painel avisa por `mandateEnded`.
+- Publicada com início no futuro, a gestão entra no site sozinha no dia. Rascunho nunca aparece. Gestões sobrepostas não dão erro.
+
+**`status`** de cada gestão, calculado com a mesma regra: `CURRENT` (a gestão atual), `UPCOMING` (publicada, início depois de hoje), `PAST` (publicada, já começou, mas foi substituída por uma mais nova que já começou), `DRAFT` (não publicada). **`mandateEnded`** = o fim do mandato é antes de hoje (só informa).
+
+**`GET /board`** (público):
+
+```json
+{
+  "term": { "name": "Gestão 2024–2027", "startDate": "2024-01-01", "endDate": "2027-12-31" },
+  "groups": [
+    {
+      "section": "DIRETORIA",
+      "label": "Diretoria executiva",
+      "members": [
+        { "name": "JOAO DA SILVA", "position": "Presidente", "isSubstitute": false, "photo": "https://…/avatars/….jpg" },
+        { "name": "MARIA SOUZA", "position": null, "isSubstitute": true, "photo": null }
+      ]
+    }
+  ]
+}
+```
+
+- Grupos na ordem da lista fixa; grupo sem membro não vem. Gestão atual sem nenhum membro → a gestão com `groups: []` (o site esconde a seção).
+- Membros de cada grupo: primeiro os titulares, depois os suplentes, cada parte pela `order`.
+- `photo` = a foto do cadastro (`UserData.avatar`) só quando o membro tem `showPhoto` **e** a pessoa tem foto; senão `null` (o site mostra as iniciais).
+- **Nada mais sai da pessoa:** nem `id`, `userDataId`, CPF, e-mail, telefone, endereço ou nascimento. Cada membro tem exatamente `name`, `position`, `isSubstitute` e `photo` (o schema da resposta lista só esses, e o Fastify corta o resto).
+- `startDate`/`endDate` em `AAAA-MM-DD` (data pura, decisão 004).
+
+**A gestão no painel** (resposta de `GET`, `POST` e `PATCH` das gestões):
+
+```json
+{
+  "id": "…", "name": "Gestão 2024–2027", "startDate": "2024-01-01", "endDate": "2027-12-31",
+  "isPublished": true, "status": "CURRENT", "mandateEnded": false,
+  "members": [
+    { "id": "…", "userDataId": "…", "section": "DIRETORIA", "position": "Presidente",
+      "isSubstitute": false, "showPhoto": true, "order": 0,
+      "person": { "id": "…", "name": "JOAO DA SILVA", "avatar": "https://…" } }
+  ],
+  "createdAt": "…", "updatedAt": "…"
+}
+```
+
+- `members` vem pela `order` (no empate, o mais antigo primeiro), sem os excluídos e sem os de pessoa excluída. O painel agrupa.
+- As rotas de membro (`POST` e `PATCH`) respondem o membro sozinho, no formato de um item de `members`.
+
+**Validações** (use case com Zod e `safeParse`; o que o schema do Ajv pega antes responde com a mensagem do Ajv: campo obrigatório ausente → `Informe o campo "name".`, tipo errado):
+
+| Regra | Resposta |
+|---|---|
+| Obrigatórios: `name`, `startDate` e `endDate` no `POST` da gestão; `userDataId` e `section` no `POST` do membro; `order` no `reorder` | 400 do Ajv (`Informe o campo "startDate".`) |
+| Nome da gestão: espaços das pontas tirados e os do meio juntados; de 2 a 80 letras | 400 `Dê um nome à gestão (de 2 a 80 letras).` |
+| `startDate`/`endDate` em `AAAA-MM-DD` (dia que existe), ano de 1900 a 2999; gravadas como `T00:00:00.000Z` | 400 `Data inválida: use AAAA-MM-DD, com ano entre 1900 e 2999.` |
+| Fim antes do início (também no `PATCH` que muda só uma das duas, comparando com a gravada) | 400 `O fim do mandato precisa ser no mesmo dia do início ou depois.` |
+| Fim depois de 10 anos do início (o mesmo dia 10 anos depois ainda vale) | 400 `O mandato passa de 10 anos. Confira as datas.` |
+| `section` fora da lista | 400 do Ajv `Valor não aceito em "section".` |
+| Cargo (`position`): espaços das pontas tirados e os do meio juntados; `""` ou só espaços → `null`; até 80 letras | 400 `O cargo pode ter até 80 letras.` |
+| Mais de 80 membros ativos na gestão (ao pôr) | 400 `A gestão aceita até 80 membros.` |
+| `order` sem todos os membros ativos da gestão, com repetido ou com id de fora | 400 `A ordem precisa conter todos os membros da gestão, uma vez cada.` |
+| Gestão inexistente ou excluída (em todas as rotas com `:id`) | 404 `Gestão não encontrada.` |
+| Membro inexistente, excluído, de pessoa excluída ou de outra gestão | 404 `Membro não encontrado.` |
+| Pessoa inexistente ou excluída | 404 `Invalid userDataId: user not found` |
+| Pessoa já está neste grupo da gestão (ao pôr, ou ao trocar o grupo) | 409 `Esta pessoa já está neste grupo da gestão.` Dois pedidos ao mesmo tempo: o índice parcial `BoardMember_term_section_person_active_key` segura, e a resposta é a mesma |
+
+401 sem token e 403 sem a permissão, como em toda rota (excluir a gestão com só `UPDATE_USER` → 403).
+
+**Exclusão e junção** (item 1 da decisão): excluir a gestão marca como excluídos os membros dela, na mesma transação. Excluir a pessoa marca como excluídos os membros dela em todas as gestões. Juntar cadastros passa os membros do removido para o que fica; se o que fica já está no mesmo grupo da mesma gestão, o do removido é marcado como excluído (a resposta do `merge` não muda).
+
+**Auditoria:** entidade "Diretoria" (`gestão da diretoria`, feminino).
+- Gestão: `Criou a gestão da diretoria "Gestão 2024–2027"`, `Editou a gestão da diretoria "…"` (o nome de depois), `Excluiu a gestão da diretoria "…"`. Alvo = o nome da gestão.
+- Membros: `Adicionou "JOAO DA SILVA — Presidente (Gestão 2024–2027)" à diretoria`, `Editou "…" na diretoria`, `Tirou "…" da diretoria`, `Reordenou a diretoria "Gestão 2024–2027"`. Alvo do membro = `<PESSOA> — <cargo, ou "Suplente", ou "Sem cargo"> (<gestão>)`, com o cargo de depois na edição.
+- `changes` da gestão (`PATCH`/`DELETE`): `name`, `startDate`, `endDate` (`AAAA-MM-DD`), `isPublished` e `members` ("Membros": uma linha por membro ativo, na ordem do site, `Diretoria executiva: Presidente JOAO DA SILVA`, juntas por ", " e cortadas em 300 caracteres). Na exclusão, mostra quem estava na gestão.
+- `changes` do membro (`PATCH`/`DELETE`): `section` (o rótulo do grupo), `position`, `isSubstitute`, `showPhoto`, `order`, `person` (nome) e `term` (nome da gestão).
+
 ### Mensagens do formulário de contato
 | Método | Path | O que faz | Auth |
 |---|---|---|---|
