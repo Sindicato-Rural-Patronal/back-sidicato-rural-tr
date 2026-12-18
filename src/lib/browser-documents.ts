@@ -31,6 +31,14 @@ cita: ['CPF'] },
     'termo-uso-imagem': { name: 'Termo de uso de imagem',
 permissions: ['READ_COURSE'],
 cita: ['CPF'] },
+    // Crachás e etiquetas dos inscritos do curso (SR-190): só o nome (ou o
+    // apelido) e o curso saem no papel, então não citam dado pessoal.
+    crachas: { name: 'Crachás',
+permissions: ['READ_COURSE'],
+cita: [] },
+    etiquetas: { name: 'Etiquetas',
+permissions: ['READ_COURSE'],
+cita: [] },
     // Uma ficha ou "Exportar todas as fichas" (lê /admin/users/:id).
     'ficha-inscricao': {
         name: 'Ficha de inscrição',

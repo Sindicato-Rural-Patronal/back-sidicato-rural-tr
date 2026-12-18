@@ -630,7 +630,7 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 | `POST` | `/users/lookup-cpf` | `{ cpf, phoneEnd }` → `{ found, name }`, com o nome mascarado ("João D. S.") só quando os dois batem; CPF inválido, sem cadastro ou telefone que não confere → o mesmo `{ found: false, name: null }`; `phoneEnd` sem 4 dígitos → 400; 20/min por IP; limite por CPF (429). Não vai para a auditoria | Pública |
 | `POST` | `/courses/:courseId/register-by-cpf` | `{ cpf, phoneEnd }` → 201; **CPF sem cadastro ou telefone que não confere → o mesmo 404** "Não encontramos cadastro com este CPF e telefone." (o site segue para o `register-full`); `phoneEnd` sem 4 dígitos → 400; 10/min; limite por CPF (429) | Pública |
 | `POST` | `/courses/:courseId/register-full` | `{ name, phone, cpf, email?, rg?, birthDate?, address? }` → 201; CPF novo: cria a pessoa com o endereço como propriedade principal; CPF com cadastro: só inscreve se `phone` confere (ver abaixo), senão 409 `IdentityNotConfirmedError`; 10/min; limite por CPF (429) | Pública |
-| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `ficha` (metadados), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras). Paginada; `?confirmed=true\|false` filtra (ver Paginação e filtros); canceladas nunca entram | `READ_COURSE` |
+| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `ficha` (metadados), o apelido (`userData.nickname`, null sem apelido; as etiquetas e os crachás, SR-190), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras). Paginada; `?confirmed=true\|false` filtra (ver Paginação e filtros); canceladas nunca entram | `READ_COURSE` |
 | `POST` | `/admin/courses/:courseId/registrations` | inscrição pela equipe `{ userDataId }`, já confirmada; ignora prazo, status e fim; respeita a lotação | `UPDATE_COURSE` |
 | `PATCH` | `/admin/registrations/:registrationId/confirm` | `{ confirmed: boolean }` (confirma ou desconfirma) | `UPDATE_COURSE` |
 | `PATCH` | `/admin/courses/:courseId/registrations/confirm-all` | confirma as pendentes → `{ confirmed }` | `UPDATE_COURSE` |
@@ -920,6 +920,8 @@ Testes do `pdfDoNavegador` (SR-125): `usecase/__tests__/export-pdf-navegador_tes
   |---|---|---|---|
   | `lista-presenca` | Lista de presença | `READ_COURSE` | CPF |
   | `termo-uso-imagem` | Termo de uso de imagem (os inscritos do curso, com nome e CPF, para assinar; SR-173) | `READ_COURSE` | CPF |
+  | `crachas` | Crachás (um por inscrito do curso, com o apelido ou o nome e o curso; SR-190) | `READ_COURSE` | — |
+  | `etiquetas` | Etiquetas (uma por inscrito do curso, com o apelido ou o nome e o curso; SR-190) | `READ_COURSE` | — |
   | `ficha-inscricao` | Ficha de inscrição (uma ou todas) | `READ_COURSE` e `READ_USER` | CPF, Nascimento, Telefone, E-mail, Endereço, Etnia, Renda familiar |
   | `agenda` | Agenda (Painel Geral › Imprimir) | `READ_COURSE` | Responsável |
   | `financeiro` | Relatório do Financeiro ("Baixar PDF") | `READ_FINANCE` | — |

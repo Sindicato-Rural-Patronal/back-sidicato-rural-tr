@@ -45,6 +45,8 @@ export async function readCourseSeats(tx: PrismaClient, courseId: string): Promi
 const userDataSelect = {
     id: true,
     name: true,
+    // Apelido: as etiquetas e os crachás dos inscritos (SR-190).
+    nickname: true,
     email: true,
     phone: true,
     cpf: true,

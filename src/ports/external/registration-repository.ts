@@ -6,6 +6,7 @@ export type RegistrationWithUserData = courseUserRegistrationModel & {
         UserDataModel,
         | 'id'
         | 'name'
+        | 'nickname'
         | 'email'
         | 'phone'
         | 'cpf'

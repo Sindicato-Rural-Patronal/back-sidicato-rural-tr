@@ -16,8 +16,8 @@ const run = (kind: BrowserDocumentKind, body: unknown) => useCase.execute(kind, 
 describe('a lista de documentos', () => {
     it('os tipos fechados, com nome e a permissão do documento', () => {
         expect(BROWSER_DOCUMENT_KINDS).toEqual([
-            'lista-presenca', 'termo-uso-imagem', 'ficha-inscricao', 'agenda', 'financeiro', 'relatorio-despesas',
-            'relatorio-receitas', 'nota-empenho', 'recibo',
+            'lista-presenca', 'termo-uso-imagem', 'crachas', 'etiquetas', 'ficha-inscricao', 'agenda', 'financeiro',
+            'relatorio-despesas', 'relatorio-receitas', 'nota-empenho', 'recibo',
             'unimed-ficha', 'unimed-termo-adesao', 'unimed-contrato', 'relatorio-cadastros',
         ]);
         expect(BROWSER_DOCUMENTS['lista-presenca'].permissions).toEqual(['READ_COURSE']);
@@ -103,6 +103,44 @@ targetLabel: null })).toBe('Gerou o documento "Termo de uso de imagem"');
         // Com 0 registros não cita o CPF (SR-112).
         expect(run('termo-uso-imagem', { alvo: 'HORTA',
 linhas: 0 }).log!.targetLabel).toBe('Termo de uso de imagem: HORTA · 0 registros');
+    });
+
+    it.each([
+        ['crachas', 'Crachás'],
+        ['etiquetas', 'Etiquetas'],
+    ] as const)('%s: READ_COURSE e nenhum dado citado no alvo (SR-190)', (kind, name) => {
+        expect(BROWSER_DOCUMENTS[kind]).toEqual({ name,
+permissions: ['READ_COURSE'],
+cita: [] });
+        const r = run(kind, { alvo: 'HORTA',
+ids: ['c1'],
+linhas: 12 });
+        expect(r.error).toBeUndefined();
+        expect(r.log).toEqual({
+            path: `/admin/export/documents/${kind}`,
+            targetLabel: `${name}: HORTA · 12 registros`,
+            details: {
+                formato: 'pdf',
+                modelo: name,
+                campos: [],
+                escopo: 'seleção',
+                filtros: [],
+                linhas: 12,
+                documento: kind,
+                alvo: 'HORTA',
+                ids: ['c1'],
+            },
+        });
+        expect(browserDocumentOfPath(r.log!.path)).toBe(kind);
+        const entry = { method: 'EXPORT',
+path: r.log!.path,
+entity: 'Exportação',
+details: r.log!.details };
+        expect(describeAuditAction({ ...entry,
+targetLabel: r.log!.targetLabel }))
+            .toBe(`Gerou o documento "${name}: HORTA · 12 registros"`);
+        expect(describeAuditAction({ ...entry,
+targetLabel: null })).toBe(`Gerou o documento "${name}"`);
     });
 
     it('sem alvo nem ids: o nome do documento e escopo "todos"; documento sem dado pessoal não cita nada', () => {

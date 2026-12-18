@@ -644,3 +644,35 @@ payload: { confirmed: true } });
         }
     });
 });
+
+// SR-190: as etiquetas e os crachás dos inscritos usam o apelido da pessoa.
+describe('GET /admin/courses/:courseId/registrations: apelido', () => {
+    it('cada inscrição traz userData.nickname (null sem apelido)', async () => {
+        const courseId = await courseWithSeats(5);
+        const withNick = await person('PESSOA COM APELIDO');
+        await prisma.userData.update({ where: { id: withNick.id },
+data: { nickname: 'ZEZINHO' } });
+        const without = await person('PESSOA SEM APELIDO');
+        for (const [i, p] of [withNick, without].entries()) {
+            await prisma.courseUserRegistration.create({ data: { courseId,
+userDataId: p.id,
+createdAt: new Date(Date.UTC(2032, 6, 2, 8, i)) } });
+        }
+        const res = await app.inject({ method: 'GET',
+url: `/admin/courses/${courseId}/registrations?limit=100`,
+headers: bearer(readOnlyToken) });
+        expect(res.statusCode, res.body).toBe(200);
+        const data = (res.json() as {
+ data: {
+ userData: {
+ name: string;
+nickname: string | null 
+} 
+}[] 
+}).data;
+        expect(data.map(r => [r.userData.name, r.userData.nickname])).toEqual([
+            ['PESSOA COM APELIDO', 'ZEZINHO'],
+            ['PESSOA SEM APELIDO', null],
+        ]);
+    });
+});

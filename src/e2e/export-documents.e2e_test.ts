@@ -162,6 +162,55 @@ linhas: 12 }, courseOnly);
         expect(await exportLines()).toBe(blocked);
     });
 
+    it.each([
+        ['crachas', 'Crachás'],
+        ['etiquetas', 'Etiquetas'],
+    ])('%s: 204 com READ_COURSE, a linha diz o documento e não cita dado pessoal (SR-190)', async (kind, name) => {
+        const before = await exportLines();
+        const res = await send(kind, { alvo: 'HORTA',
+ids: [COURSE_ID],
+linhas: 12 }, courseOnly);
+        expect(res.statusCode, res.body).toBe(204);
+        expect(res.body).toBe('');
+        expect(await exportLines()).toBe(before + 1);
+
+        const log = await lastExport();
+        const actor = await prisma.userAdmin.findFirstOrThrow({ where: { username: 'doc.cursos' } });
+        expect(log).toMatchObject({
+            actorId: actor.id,
+            method: 'EXPORT',
+            path: `/admin/export/documents/${kind}`,
+            entity: 'Exportação',
+            targetLabel: `${name}: HORTA · 12 registros`,
+            statusCode: 204,
+        });
+        expect(log!.details).toEqual({
+            formato: 'pdf',
+            modelo: name,
+            campos: [],
+            escopo: 'seleção',
+            filtros: [],
+            linhas: 12,
+            documento: kind,
+            alvo: 'HORTA',
+            ids: [COURSE_ID],
+        });
+
+        const list = await get(`/admin/audit-logs?action=export&q=${encodeURIComponent(name.split(' ')[0])}`);
+        expect(list.statusCode, list.body).toBe(200);
+        expect((list.json() as { data: { summary: string }[] }).data[0].summary)
+            .toBe(`Gerou o documento "${name}: HORTA · 12 registros"`);
+
+        // Sem READ_COURSE → 403, sem linha.
+        const blocked = await exportLines();
+        for (const auth of [financeOnly, userOnly]) {
+            const denied = await send(kind, { linhas: 1 }, auth);
+            expect(denied.statusCode, denied.body).toBe(403);
+            expect(denied.json()).toEqual({ error: 'Forbidden' });
+        }
+        expect(await exportLines()).toBe(blocked);
+    });
+
     it('com 0 registros a linha não cita dado pessoal (SR-112)', async () => {
         const res = await send('agenda', { alvo: '05/10/2026 a 11/10/2026',
 linhas: 0,
@@ -203,6 +252,10 @@ modelo: 'Lista de presença' });
             ['termo-uso-imagem', courseOnly, 204],
             ['termo-uso-imagem', financeOnly, 403],
             ['termo-uso-imagem', userOnly, 403],
+            ['crachas', courseOnly, 204],
+            ['crachas', financeOnly, 403],
+            ['etiquetas', courseOnly, 204],
+            ['etiquetas', userOnly, 403],
             ['ficha-inscricao', courseOnly, 403], // pede também READ_USER
             ['nota-empenho', courseOnly, 403],
             ['unimed-ficha', courseOnly, 403],
