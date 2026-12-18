@@ -177,6 +177,13 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
     // Programação e vagas do curso (decisão 008).
     schedule: 'Programação',
     seats: 'Vagas',
+    // Documento do site (decisão 012).
+    validFrom: 'Início da vigência',
+    validUntil: 'Fim da vigência',
+    registrationNumber: 'Nº de registro',
+    protocolDate: 'Data de protocolo',
+    isPublished: 'No site',
+    file: 'Arquivo',
 };
 
 const show = (value: unknown): string => (value === null || value === undefined || value === '' ? '(vazio)' : String(value));

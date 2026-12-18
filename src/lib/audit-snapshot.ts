@@ -9,6 +9,7 @@ import { createExportAdapter } from '../adapter/database/export-adapter.js';
 import { wallDayLabel, wallEndLabel, wallHm } from './brasilia-time.js';
 import { membersAuditText, pureDay } from './board.js';
 import { boardSectionLabel } from './board-sections.js';
+import { documentAuditSnapshot } from './public-documents.js';
 
 // Leitura do registro alvo de uma edição/exclusão, antes e depois da ação, para
 // a auditoria guardar o que mudou (lib/audit-diff.ts). Só rotas que mexem em UM
@@ -198,6 +199,28 @@ term: nameOnly },
 };
 
 // Chave: caminho com os ids trocados por ":id" (mesma de lib/audit-sentence.ts).
+// Documento do site (decisão 012): a categoria pelo rótulo, as datas puras e o
+// PDF como "nome · tamanho · sha8" (os bytes nunca são lidos aqui).
+const publicDocument: Snapshot = async (prisma, ids) => {
+    const d = await prisma.publicDocument.findUnique({
+        where: { id: ids[0] },
+        select: {
+            category: true,
+            title: true,
+            description: true,
+            validFrom: true,
+            validUntil: true,
+            registrationNumber: true,
+            protocolDate: true,
+            isPublished: true,
+            file: { select: { originalName: true,
+                size: true,
+                sha256: true } },
+        },
+    });
+    return d ? documentAuditSnapshot(d) : null;
+};
+
 const SNAPSHOTS: Record<string, Snapshot> = {
     // Pessoas, administradores, regras e instrutores
     '/users/:id': byFirstId('userData'),
@@ -299,6 +322,9 @@ include: { userData: nameOnly } });
     },
     '/admin/board-terms/:id': boardTerm,
     '/admin/board-terms/:id/members/:id': boardMember,
+    '/admin/public-documents/:id': publicDocument,
+    // O envio do PDF é um POST, mas troca o arquivo de um documento que existe.
+    '/admin/public-documents/:id/file': publicDocument,
     '/admin/contacts/messages/:id': byFirstId('contactMessage'),
     '/admin/contacts/messages/:id/unread': byFirstId('contactMessage'),
     '/admin/site-settings': async prisma => {
@@ -371,7 +397,14 @@ const reportTemplate: Snapshot = async (prisma, ids) => {
     return reportTemplateAuditSnapshot(t, words);
 };
 
+/** POSTs que mudam um registro que já existe (e não criam um). */
+const POST_SNAPSHOTS = new Set(['/admin/public-documents/:id/file']);
+
 function snapshotFor(method: string, path: string): Snapshot | null {
+    if (method === 'POST') {
+        const key = auditRouteKey(method, path).slice(method.length + 1);
+        return POST_SNAPSHOTS.has(key) ? SNAPSHOTS[key] : null;
+    }
     if (method !== 'PATCH' && method !== 'PUT' && method !== 'DELETE') return null;
     const key = auditRouteKey(method, path).slice(method.length + 1);
     return SNAPSHOTS[key] ?? (REPORT_TEMPLATE_KEY.test(key) ? reportTemplate : null);

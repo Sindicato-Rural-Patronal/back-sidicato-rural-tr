@@ -39,6 +39,8 @@ g: 'f' },
 g: 'm' },
     'Diretoria': { noun: 'gestão da diretoria',
 g: 'f' },
+    'Documento do site': { noun: 'documento do site',
+g: 'm' },
     'Empresa': { noun: 'empresa',
 g: 'f' },
     'Endereço': { noun: 'endereço',
@@ -237,14 +239,29 @@ function exportFormat(details: unknown): string | null {
  * `/admin/export/documents/<tipo>`) "gerou o documento"; sem o alvo, a frase
  * diz qual documento.
  */
+/** O `changes` da linha mostra um arquivo antes do envio? */
+function replacedFile(changes: unknown): boolean {
+    if (!Array.isArray(changes)) return false;
+    return changes.some(c => !!c && typeof c === 'object'
+        && (c as { field?: unknown }).field === 'file'
+        && (c as { before?: unknown }).before !== null
+        && (c as { before?: unknown }).before !== undefined);
+}
+
 export function describeAuditAction(entry: {
     method: string;
     path: string;
     entity: string;
     targetLabel: string | null;
     details?: unknown;
+    changes?: unknown;
 }): string {
     const label = entry.targetLabel?.trim() || null;
+    // Envio do PDF do documento do site (decisão 012): "Trocou" quando já havia um.
+    if (auditRouteKey(entry.method, entry.path) === 'POST /admin/public-documents/:id/file') {
+        const verb = replacedFile(entry.changes) ? 'Trocou' : 'Enviou';
+        return label ? `${verb} o PDF do documento do site ${q(label)}` : `${verb} o PDF de um documento do site`;
+    }
     if (roomBookingScopeFuture(entry.method, entry.path)) {
         return label
             ? `Excluiu a reserva de sala ${q(label)} e as próximas da série`
