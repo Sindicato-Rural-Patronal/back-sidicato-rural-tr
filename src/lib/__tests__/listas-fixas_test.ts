@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { ROOM_NAMES } from '../room-names.js';
 import { MEMBER_TYPES } from '../member-types.js';
 import { UNIMED_DEPENDENCY_DEGREES, UNIMED_MOVEMENT_TYPES } from '../unimed-options.js';
+import { DOCUMENT_CATEGORIES } from '../document-categories.js';
+import { BOARD_SECTIONS } from '../board-sections.js';
 
 // Listas fixas que existem DUAS VEZES: aqui (o backend recusa valor fora delas)
 // e no painel (rotulo + opcoes do select). Nada liga uma a outra — se
@@ -28,6 +30,9 @@ const ESPERADO: Record<string, string[]> = {
         'EXCLUSAO DE DEPENDENTE', 'ALTERACAO CADASTRAL', 'REATIVACAO',
     ],
     UNIMED_DEPENDENCY_DEGREES: ['TITULAR', 'CONJUGE', 'FILHO(A)', 'ENTEADO(A)', 'PAI/MAE', 'OUTRO'],
+    // Documentos do site (decisão 012) e grupos da diretoria (decisão 009), na ordem do site.
+    DOCUMENT_CATEGORIES: ['CONVENCOES', 'ESTATUTO', 'DEMARCACAO', 'INSTITUCIONAL'],
+    BOARD_SECTIONS: ['DIRETORIA', 'CONSELHO_FISCAL', 'DELEGADOS'],
 };
 
 const DAQUI: Record<string, readonly string[]> = {
@@ -35,6 +40,8 @@ const DAQUI: Record<string, readonly string[]> = {
     MEMBER_TYPES,
     UNIMED_MOVEMENT_TYPES,
     UNIMED_DEPENDENCY_DEGREES,
+    DOCUMENT_CATEGORIES,
+    BOARD_SECTIONS,
 };
 
 /** Onde a mesma lista mora no painel, relativo a raiz DAQUELE repositorio. */
@@ -43,6 +50,8 @@ const NO_PAINEL: Record<string, string> = {
     MEMBER_TYPES: 'src/lib/member-types.ts',
     UNIMED_MOVEMENT_TYPES: 'src/lib/unimed-options.ts',
     UNIMED_DEPENDENCY_DEGREES: 'src/lib/unimed-options.ts',
+    DOCUMENT_CATEGORIES: 'src/lib/document-categories.ts',
+    BOARD_SECTIONS: 'src/lib/board.ts',
 };
 
 const painel = (arquivo: string) =>
