@@ -1158,6 +1158,55 @@ model BoardMember {
   @@index([userDataId])
 }
 
+/// Documento público do site (decisão 012, parte A): convenções trabalhistas,
+/// estatuto, demarcação, institucional. O PDF fica em PublicDocumentFile.
+/// O CHECK `PublicDocument_validity` (fim ≥ início) está só na migration.
+model PublicDocument {
+  id                 String              @id @default(uuid())
+  /// Chave da lista fixa `lib/document-categories.ts`
+  category           String
+  /// Como aparece no site: "Convenção coletiva 2026/2027"
+  title              String
+  description        String?
+  /// data pura (decisão 004). Nas convenções, início da vigência; nas outras, a data do documento
+  validFrom          DateTime?
+  /// data pura: fim da vigência (só nas convenções)
+  validUntil         DateTime?
+  /// Nº de registro no Mediador do MTE ("MR002811/2025"); vazio = não tem
+  registrationNumber String?
+  /// data pura: data do protocolo no Mediador
+  protocolDate       DateTime?
+  /// false = rascunho: não aparece no site
+  isPublished        Boolean             @default(false)
+  file               PublicDocumentFile?
+  /// UserAdmin.id, sem FK (como em ReportTemplate)
+  createdById        String?
+  updatedById        String?
+  isDeleted          Boolean             @default(false)
+  deletedAt          DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([isPublished, category])
+}
+
+/// O PDF de um documento público (1:1). Tabela à parte para nenhuma lista carregar os bytes.
+model PublicDocumentFile {
+  id           String         @id @default(uuid())
+  document     PublicDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  documentId   String         @unique
+  /// Nome do arquivo enviado (só no painel; o site usa o título)
+  originalName String
+  size         Int
+  /// SHA-256 em hexadecimal: ETag e versão do link
+  sha256       String
+  data         Bytes
+  /// UserAdmin.id de quem enviou, sem FK
+  uploadedById String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+}
+
 // Notificações do painel (sino): eventos de ações públicas/self-service
 // (inscrição em curso, mensagem de contato, convite aceito). Cada evento só
 // aparece para admins cuja regra tem `permission`. Eventos com mais de 90 dias
