@@ -502,6 +502,10 @@ model courseUserRegistration {
   // Ficha de inscrição escaneada e preenchida, anexada pelo admin.
   ficha registrationFicha?
 
+  // Observação da equipe sobre a inscrição (SR-197): texto livre, até 500 letras,
+  // só no painel. Vazio = null.
+  notes String?
+
   isDeleted Boolean   @default(false)
   deletedAt DateTime?
 
