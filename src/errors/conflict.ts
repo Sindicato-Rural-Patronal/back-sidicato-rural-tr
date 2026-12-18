@@ -145,3 +145,12 @@ export class FinanceNumberInUseError extends ConflictError {
         this.name = 'FinanceNumberInUseError';
     }
 }
+
+// Diretoria no site (decisão 009): a mesma pessoa não entra duas vezes no mesmo
+// grupo da gestão (índice parcial BoardMember_term_section_person_active_key).
+export class BoardMemberAlreadyExistsError extends ConflictError {
+    constructor() {
+        super('Esta pessoa já está neste grupo da gestão.');
+        this.name = 'BoardMemberAlreadyExistsError';
+    }
+}

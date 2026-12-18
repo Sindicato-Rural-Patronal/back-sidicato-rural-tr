@@ -15,6 +15,7 @@ import { routeKey, type RouteAuthEntry } from '../lib/route-auth.js';
 const ROTAS_PUBLICAS: Record<string, string> = {
     'POST /auth/login': 'é o login; limite próprio de 10 em 5 min',
     'GET /banners': 'carrossel da home',
+    'GET /board': 'diretoria atual da página Sobre: nome, cargo e, se ligada, a foto',
     'GET /contacts': '"Nossa Equipe": nome, e-mail e telefone publicados de propósito pelo painel',
     'POST /contacts/message': 'formulário de contato; limite por IP',
     'GET /convenios': 'menu do site',

@@ -211,3 +211,18 @@ export class CpfPhoneNotFoundError extends NotFoundError {
         this.name = 'CpfPhoneNotFoundError';
     }
 }
+
+// Diretoria no site (decisão 009).
+export class BoardTermNotFoundError extends NotFoundError {
+    constructor() {
+        super('Gestão não encontrada.');
+        this.name = 'BoardTermNotFoundError';
+    }
+}
+
+export class BoardMemberNotFoundError extends NotFoundError {
+    constructor() {
+        super('Membro não encontrado.');
+        this.name = 'BoardMemberNotFoundError';
+    }
+}

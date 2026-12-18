@@ -27,6 +27,7 @@ import { convenioRouter } from './router/convenio-router.js';
 import { companyRouter } from './router/company-router.js';
 import { galleryRouter } from './router/gallery-router.js';
 import { publicContactRouter } from './router/public-contact-router.js';
+import { boardRouter } from './router/board-router.js';
 import { exportRouter } from './router/export-router.js';
 import { reportTemplateRouter } from './router/report-template-router.js';
 import { notificationRouter } from './router/notification-router.js';
@@ -74,6 +75,7 @@ export function registerRouters(app: FastifyInstance, prisma: PrismaClient, inve
         api.register(companyRouter, prisma);
         api.register(galleryRouter, prisma);
         api.register(publicContactRouter, prisma);
+        api.register(boardRouter, prisma);
         api.register(exportRouter, prisma);
         api.register(reportTemplateRouter, prisma);
         api.register(notificationRouter, prisma);
