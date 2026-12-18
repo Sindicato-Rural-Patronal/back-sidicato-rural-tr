@@ -11,7 +11,7 @@ import { etagMatches, PUBLIC_DOCUMENT_STATUSES } from '../../lib/public-document
 import { PDF_UPLOAD_MESSAGES } from '../../lib/pdf-upload.js';
 import { setAuditLabel } from '../audit-hooks.js';
 import { errorToStatus } from '../lib/require-permission.js';
-import { adminOf, publicRoute, requires } from '../lib/route-auth.js';
+import { adminOf, publicRoute, requires, requiresAny } from '../lib/route-auth.js';
 import { errorResponse } from '../lib/swagger-schemas.js';
 import { publicDownloadRateLimit } from '../lib/public-rate-limit.js';
 
@@ -252,8 +252,10 @@ export async function publicDocumentRouter(fastify: FastifyInstance, prisma: Pri
         return reply.status(201).send(r.document);
     });
 
+    // Quem só cria (CREATE_BANNER) também envia o PDF do documento que criou
+    // (SR-200): o diálogo do painel cria e envia em seguida.
     fastify.post('/admin/public-documents/:id/file', {
-        config: { auth: requires('UPDATE_BANNER') },
+        config: { auth: requiresAny('CREATE_BANNER', 'UPDATE_BANNER') },
         schema: {
             tags,
             summary: 'Enviar ou trocar o PDF (multipart, campo `file`)',

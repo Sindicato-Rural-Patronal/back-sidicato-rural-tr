@@ -107,7 +107,7 @@ path: fill(route.url, { cep: 'abc' }) }];
 const publicCases = casesFor(routes.filter(r => r.auth.kind === 'public'));
 const protectedCases = casesFor(routes.filter(r => r.auth.kind !== 'public'));
 const permissionCases = protectedCases.filter(
-    c => c.route.auth.kind === 'requires' || c.route.auth.kind === 'requiresFrom',
+    c => c.route.auth.kind === 'requires' || c.route.auth.kind === 'requiresAny' || c.route.auth.kind === 'requiresFrom',
 );
 const loggedInCases = protectedCases.filter(c => c.route.auth.kind === 'loggedIn');
 

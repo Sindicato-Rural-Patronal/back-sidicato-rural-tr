@@ -3,7 +3,7 @@ import fastify, { type FastifyInstance } from 'fastify';
 import jwt from 'jsonwebtoken';
 import swagger from '@fastify/swagger';
 import type { Permission } from '../../generated/prisma/enums.js';
-import { withRouteAuth, publicRoute, loggedIn, requires, requiresFrom } from '../lib/route-auth.js';
+import { withRouteAuth, publicRoute, loggedIn, requires, requiresAny, requiresFrom } from '../lib/route-auth.js';
 
 // O hook da autorização por rota (decisão 001, SR-023) num app mínimo, com
 // permissões falsas: as respostas são as mesmas da checagem antiga, no controller.
@@ -11,6 +11,7 @@ import { withRouteAuth, publicRoute, loggedIn, requires, requiresFrom } from '..
 const SECRET = 'x'.repeat(40);
 const ADMINS: Record<string, Permission[]> = {
     reader: ['READ_USER'],
+    updater: ['UPDATE_USER'],
     both: ['READ_USER', 'UPDATE_USER'],
     nothing: [],
 };
@@ -32,6 +33,7 @@ beforeAll(async () => {
         api.get('/login', { config: { auth: loggedIn() } }, echo);
         api.get('/le', { config: { auth: requires('READ_USER') } }, echo);
         api.post('/le-e-edita', { config: { auth: requires('READ_USER', 'UPDATE_USER') } }, echo);
+        api.post('/le-ou-edita', { config: { auth: requiresAny('READ_USER', 'UPDATE_USER') } }, echo);
         api.get('/calculada/:tipo', {
             config: {
                 auth: requiresFrom(req => {
@@ -93,6 +95,16 @@ permissions: [] })]);
     it('requires com duas permissões exige as duas', async () => {
         expect((await call('POST', '/le-e-edita', token('reader'), {})).statusCode).toBe(403);
         expect((await call('POST', '/le-e-edita', token('both'), {})).statusCode).toBe(200);
+    });
+
+    it('requiresAny: basta uma das permissões; nenhuma → 403; sem token → 401', async () => {
+        expect((await call('POST', '/le-ou-edita', token('reader'), {})).statusCode).toBe(200);
+        expect((await call('POST', '/le-ou-edita', token('updater'), {})).statusCode).toBe(200);
+        expect((await call('POST', '/le-ou-edita', token('both'), {})).statusCode).toBe(200);
+        const none = await call('POST', '/le-ou-edita', token('nothing'), {});
+        expect(none.statusCode).toBe(403);
+        expect(JSON.parse(none.body)).toEqual({ error: 'Forbidden' });
+        expect((await call('POST', '/le-ou-edita', {}, {})).statusCode).toBe(401);
     });
 
     it('requiresFrom: calcula pelos params; null vira só o login', async () => {
@@ -161,6 +173,7 @@ schema: { description: 'Lista do site.' } }, async () => ({}));
             api.get('/fechada', { config: { auth: requires('READ_USER', 'UPDATE_USER') },
 schema: { description: 'Lista do painel.' } }, async () => ({}));
             api.get('/logada', { config: { auth: loggedIn() } }, async () => ({}));
+            api.get('/uma-delas', { config: { auth: requiresAny('CREATE_BANNER', 'UPDATE_BANNER') } }, async () => ({}));
         });
         await docs.ready();
         const paths = (docs.swagger() as {
@@ -177,6 +190,8 @@ description?: string
         expect(paths['/fechada'].get.security).toEqual([{ bearerAuth: [] }]);
         expect(paths['/fechada'].get.description).toBe('Lista do painel.\n\nExige: READ_USER e UPDATE_USER.');
         expect(paths['/logada'].get.description).toBe('Exige login.');
+        expect(paths['/uma-delas'].get.security).toEqual([{ bearerAuth: [] }]);
+        expect(paths['/uma-delas'].get.description).toBe('Exige uma destas: CREATE_BANNER ou UPDATE_BANNER.');
         await docs.close();
     });
 });

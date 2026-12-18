@@ -123,6 +123,7 @@ Conferência de conflito em use case enxerga só os ativos; sem uma das duas sa�
 - `publicRoute()`: qualquer um.
 - `loggedIn()`: qualquer admin com login válido ("Minha conta", o sino, o Painel Geral, `/auth/refresh`, CEP).
 - `requires('X', 'Y')`: todas as permissões listadas (a junção de cadastros pede duas).
+- `requiresAny('X', 'Y')`: basta uma das permissões listadas (SR-200). Só o envio do PDF do documento do site usa (`CREATE_BANNER` ou `UPDATE_BANNER`); o Swagger diz "Exige uma destas: X ou Y.".
 - `requiresFrom(req => [...] | null)`: calculada por params/query, nunca pelo corpo; `null` = só o login. Só a exportação usa (`cadastros` pede duas), o registro dos documentos do navegador (a permissão do `:kind`) e os modelos de relatório da equipe (a do conjunto, `datasetPermissions`).
 
 Um hook `onRequest`, num plugin que envolve todos os routers (`registerRouters`), confere antes de ler o corpo. As respostas são as mesmas em todas as rotas:
@@ -132,7 +133,7 @@ Um hook `onRequest`, num plugin que envolve todos os routers (`registerRouters`)
 
 O hook preenche `request.admin` (`{ id, permissions, has(p) }`), lido uma vez por request. Os controllers pegam quem chamou com `adminOf(request)`. Fica no handler só o que depende do registro (as travas de "Anti-escalonamento") ou do corpo (criar curso copiando capa/instrutores pede também `UPDATE_COURSE`, com `request.admin.has`).
 
-O teste de inventário (`http/__tests__/route-auth-inventory_test.ts`) monta todas as rotas e reprova rota sem declaração, rota pública fora de `ROTAS_PUBLICAS` e rota pública que grava ou recebe CPF sem limite próprio. **Rota pública nova entra em `ROTAS_PUBLICAS`, com o motivo.**
+O teste de inventário (`http/__tests__/route-auth-inventory_test.ts`) monta todas as rotas e reprova rota sem declaração, rota pública fora de `ROTAS_PUBLICAS`, rota com `requiresAny` fora de `UMA_DAS_PERMISSOES` e rota pública que grava ou recebe CPF sem limite próprio. **Rota pública nova entra em `ROTAS_PUBLICAS`, e rota que aceita uma das permissões entra em `UMA_DAS_PERMISSOES`, as duas com o motivo.**
 
 **Permissões.**
 - Não são hierárquicas: `READ_USER_ADMIN` não inclui `READ_USER`.
@@ -554,11 +555,11 @@ Os PDFs públicos da página `/documentos` do site (convenções trabalhistas, e
 | `GET` | `/admin/public-documents` | todos os não excluídos (com os rascunhos), sem o conteúdo, na ordem do site; sem paginação (no máximo 200) | `READ_BANNER` |
 | `GET` | `/admin/public-documents/:id/file` | o PDF para conferir, mesmo em rascunho; `Cache-Control: no-store` | `READ_BANNER` |
 | `POST` | `/admin/public-documents` | JSON `{ category, title, description?, validFrom?, validUntil?, registrationNumber?, protocolDate?, isPublished? }` → 201 com o documento, ainda sem PDF (`status: NO_FILE`); `isPublished` ausente = `false` | `CREATE_BANNER` |
-| `POST` | `/admin/public-documents/:id/file` | multipart, campo `file`: envia ou troca o PDF → 200 com o documento | `UPDATE_BANNER` |
+| `POST` | `/admin/public-documents/:id/file` | multipart, campo `file`: envia ou troca o PDF → 200 com o documento | `CREATE_BANNER` **ou** `UPDATE_BANNER` (basta uma, SR-200) |
 | `PATCH` | `/admin/public-documents/:id` | os mesmos campos, todos opcionais; `null` limpa os opcionais (descrição, datas e nº de registro); corpo vazio → 200 sem mudança | `UPDATE_BANNER` |
 | `DELETE` | `/admin/public-documents/:id` | soft → 204 (o PDF fica no banco); nada barra a exclusão | `DELETE_BANNER` |
 
-- **O PDF vai numa segunda chamada**, como o logo do convênio e as fotos da galeria: o diálogo do painel cria o documento e depois envia o arquivo. Se o envio falhar, o documento fica sem PDF (`NO_FILE`).
+- **O PDF vai numa segunda chamada**, como o logo do convênio e as fotos da galeria: o diálogo do painel cria o documento e depois envia o arquivo. Se o envio falhar, o documento fica sem PDF (`NO_FILE`). Por isso o envio aceita `CREATE_BANNER` além de `UPDATE_BANNER` (SR-200): quem só cria também envia o PDF, e também troca o PDF de qualquer documento, inclusive de um publicado (a rota é a mesma). Publicar e editar continuam pedindo `UPDATE_BANNER`.
 - **Trocar o PDF regrava a linha** de `PublicDocumentFile`: o PDF antigo não fica guardado (é documento público, com o original fora do sistema). A troca aparece na Auditoria.
 - **Ordem** (site e painel): as categorias na ordem da lista fixa; dentro da categoria, `validFrom` do mais novo para o mais antigo (sem data por último), depois o título, depois o mais antigo cadastrado. Não há rota de ordenar.
 

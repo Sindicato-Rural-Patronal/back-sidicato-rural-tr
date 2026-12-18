@@ -40,6 +40,7 @@ let superToken: string;
 let readOnly: string;
 let updateOnly: string;
 let noPerms: string;
+let createOnly: string;
 
 async function adminWith(username: string, permissions: Permission[]): Promise<string> {
     const rule = await prisma.rule.create({ data: { name: `RULE_${username}`,
@@ -122,10 +123,12 @@ const download = (id: string, headers: Record<string, string> = {}, target = app
         headers });
 
 /** A linha da auditoria é gravada depois da resposta (onResponse): espera ela aparecer. */
-async function auditRow(method: string, path: string) {
+async function auditRow(method: string, path: string, targetLabel?: string) {
     for (let i = 0; i < 60; i++) {
+        // Com o alvo, espera a linha deste pedido, e não a de um teste anterior no mesmo caminho.
         const row = await prisma.auditLog.findFirst({ where: { method,
-            path },
+            path,
+            ...(targetLabel !== undefined && { targetLabel }) },
         orderBy: { createdAt: 'desc' } });
         if (row) return row;
         await new Promise(r => setTimeout(r, 50));
@@ -145,6 +148,7 @@ beforeAll(async () => {
     readOnly = await adminWith('docs_leitura', ['READ_BANNER']);
     updateOnly = await adminWith('docs_edicao', ['UPDATE_BANNER']);
     noPerms = await adminWith('docs_nada', ['READ_USER']);
+    createOnly = await adminWith('docs_criacao', ['CREATE_BANNER']);
 });
 
 afterAll(async () => {
@@ -171,6 +175,25 @@ describe('acesso (item 1)', () => {
         expect((await call('DELETE', `/admin/public-documents/${doc.id}`, undefined, updateOnly)).statusCode).toBe(403);
         expect((await call('PATCH', `/admin/public-documents/${doc.id}`, { title: 'Outro título' }, updateOnly)).statusCode).toBe(200);
         expect((await upload(doc.id, pdf(), 'a.pdf', updateOnly)).statusCode).toBe(200);
+    });
+
+    it('quem só tem CREATE_BANNER cria e envia o PDF, mas não edita nem publica (SR-200)', async () => {
+        const res = await call('POST', '/admin/public-documents', { category: 'ESTATUTO',
+            title: 'Estatuto social' }, createOnly);
+        expect(res.statusCode, res.body).toBe(201);
+        const doc = res.json() as AdminDoc;
+        const sent = await upload(doc.id, pdf('estatuto'), 'estatuto.pdf', createOnly);
+        expect(sent.statusCode, sent.body).toBe(200);
+        expect(sent.json()).toMatchObject({ status: 'DRAFT',
+            file: { originalName: 'estatuto.pdf' } });
+        // Trocar o PDF também passa: a rota é a mesma.
+        expect((await upload(doc.id, pdf('estatuto v2'), 'estatuto.pdf', createOnly)).statusCode).toBe(200);
+        // Publicar e editar seguem pedindo UPDATE_BANNER.
+        expect((await call('PATCH', `/admin/public-documents/${doc.id}`, { isPublished: true }, createOnly)).statusCode).toBe(403);
+        // Com o PDF enviado, quem tem UPDATE_BANNER publica.
+        expect((await call('PATCH', `/admin/public-documents/${doc.id}`, { isPublished: true }, updateOnly)).statusCode).toBe(200);
+        const sentRow = await auditRow('POST', `/admin/public-documents/${doc.id}/file`);
+        expect(sentRow.entity).toBe('Documento do site');
     });
 
     it('as duas rotas públicas abrem sem login', async () => {
@@ -451,7 +474,7 @@ validityEnded: false });
 describe('auditoria (item 7)', () => {
     it('criar, enviar, trocar, editar e excluir, sem os bytes', async () => {
         const doc = await create({ title: 'CCT 2026' });
-        const created = await auditRow('POST', '/admin/public-documents');
+        const created = await auditRow('POST', '/admin/public-documents', 'CCT 2026');
         expect(created.entity).toBe('Documento do site');
         expect(created.targetLabel).toBe('CCT 2026');
 

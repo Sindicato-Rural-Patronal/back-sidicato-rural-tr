@@ -9,6 +9,7 @@ import type { GetAdminPermissionsUseCase } from '../../usecase/get-admin-permiss
 //   publicRoute()                    qualquer um
 //   loggedIn()                       qualquer admin com login válido
 //   requires('READ_USER', ...)       todas as permissões listadas
+//   requiresAny('A', 'B')            uma das permissões listadas (basta uma)
 //   requiresFrom(req => [...] | null) permissões calculadas por params/query
 //                                    (sem corpo: a checagem roda antes de lê-lo);
 //                                    null = só o login
@@ -38,6 +39,10 @@ export type RouteAuth =
 permissions: Permission[] 
 }
     | {
+ kind: 'requiresAny';
+permissions: Permission[] 
+}
+    | {
  kind: 'requiresFrom';
 from: PermissionsFrom 
 };
@@ -56,6 +61,9 @@ export const publicRoute = (): RouteAuth => ({ kind: 'public' });
 export const loggedIn = (): RouteAuth => ({ kind: 'loggedIn' });
 /** Mais de uma permissão = todas. */
 export const requires = (...permissions: [Permission, ...Permission[]]): RouteAuth => ({ kind: 'requires',
+permissions });
+/** Basta uma das permissões (ex.: enviar o PDF do documento do site, SR-200). */
+export const requiresAny = (...permissions: [Permission, Permission, ...Permission[]]): RouteAuth => ({ kind: 'requiresAny',
 permissions });
 export const requiresFrom = (from: PermissionsFrom): RouteAuth => ({ kind: 'requiresFrom',
 from });
@@ -119,6 +127,7 @@ export function withRouteAuth(
 /** O que a rota exige, em texto, para o Swagger. */
 function describeAuth(auth: RouteAuth): string {
     if (auth.kind === 'requires') return `Exige: ${auth.permissions.join(' e ')}.`;
+    if (auth.kind === 'requiresAny') return `Exige uma destas: ${auth.permissions.join(' ou ')}.`;
     if (auth.kind === 'requiresFrom') return 'Exige login e a permissão do conjunto pedido.';
     return 'Exige login.';
 }
@@ -178,6 +187,10 @@ error: 'Admin not found' };
     };
     if (auth.kind === 'loggedIn') return null;
 
+    if (auth.kind === 'requiresAny') {
+        return auth.permissions.some(p => permissions.includes(p)) ? null : { status: 403,
+error: 'Forbidden' };
+    }
     const needed = auth.kind === 'requires' ? auth.permissions : auth.from(request);
     if (needed && !needed.every(p => permissions.includes(p))) return { status: 403,
 error: 'Forbidden' };

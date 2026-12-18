@@ -40,6 +40,14 @@ const ROTAS_PUBLICAS: Record<string, string> = {
     'POST /users/lookup-cpf': 'primeiro passo da inscrição: CPF + final do telefone; limite por IP e por CPF',
 };
 
+/**
+ * As rotas que aceitam UMA das permissões (`requiresAny`), com o motivo. As
+ * outras exigem todas as listadas; afrouxar uma rota assim exige mexer aqui.
+ */
+const UMA_DAS_PERMISSOES: Record<string, string> = {
+    'POST /admin/public-documents/:id/file': 'CREATE_BANNER ou UPDATE_BANNER: quem só cria o documento do site também envia o PDF dele (SR-200)',
+};
+
 /** Rota pública que grava ou recebe CPF e fica sem limite próprio, com o motivo. */
 const SEM_LIMITE_PROPRIO: Record<string, string> = {
     'POST /invites/:token/accept': 'depende de um token de 256 bits, de uso único',
@@ -75,6 +83,16 @@ describe('inventário de autorização das rotas', () => {
 
     it('as rotas públicas são exatamente as de ROTAS_PUBLICAS', () => {
         expect(keys(routes().filter(r => r.auth?.kind === 'public'))).toEqual(Object.keys(ROTAS_PUBLICAS).sort());
+    });
+
+    it('as rotas que aceitam uma das permissões são exatamente as de UMA_DAS_PERMISSOES', () => {
+        expect(keys(routes().filter(r => r.auth?.kind === 'requiresAny'))).toEqual(Object.keys(UMA_DAS_PERMISSOES).sort());
+    });
+
+    it('o envio do PDF do documento do site aceita CREATE_BANNER ou UPDATE_BANNER', () => {
+        const upload = routes().find(r => routeKey(r.method, r.url) === 'POST /admin/public-documents/:id/file');
+        expect(upload?.auth).toEqual({ kind: 'requiresAny',
+            permissions: ['CREATE_BANNER', 'UPDATE_BANNER'] });
     });
 
     it('rota pública que grava ou recebe CPF tem limite por IP próprio', () => {
