@@ -630,7 +630,7 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 | `POST` | `/users/lookup-cpf` | `{ cpf, phoneEnd }` → `{ found, name }`, com o nome mascarado ("João D. S.") só quando os dois batem; CPF inválido, sem cadastro ou telefone que não confere → o mesmo `{ found: false, name: null }`; `phoneEnd` sem 4 dígitos → 400; 20/min por IP; limite por CPF (429). Não vai para a auditoria | Pública |
 | `POST` | `/courses/:courseId/register-by-cpf` | `{ cpf, phoneEnd }` → 201; **CPF sem cadastro ou telefone que não confere → o mesmo 404** "Não encontramos cadastro com este CPF e telefone." (o site segue para o `register-full`); `phoneEnd` sem 4 dígitos → 400; 10/min; limite por CPF (429) | Pública |
 | `POST` | `/courses/:courseId/register-full` | `{ name, phone, cpf, email?, rg?, birthDate?, address? }` → 201; CPF novo: cria a pessoa com o endereço como propriedade principal; CPF com cadastro: só inscreve se `phone` confere (ver abaixo), senão 409 `IdentityNotConfirmedError`; 10/min; limite por CPF (429) | Pública |
-| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `ficha` (metadados), o apelido (`userData.nickname`, null sem apelido; as etiquetas e os crachás, SR-190), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras). Paginada; `?confirmed=true\|false` filtra (ver Paginação e filtros); canceladas nunca entram | `READ_COURSE` |
+| `GET` | `/admin/courses/:courseId/registrations` | inscritos **da mais antiga para a mais nova** (ordem de chegada, `createdAt` com data e hora, desempate por `id`) com `confirmed`, `attended`, `notes` (a observação da equipe, null sem; SR-197), `ficha` (metadados), o apelido (`userData.nickname`, null sem apelido; as etiquetas e os crachás, SR-190), selos (memberStatus, membershipValidUntil, boardPosition, contato público, empresas parceiras). Paginada; `?confirmed=true\|false` filtra (ver Paginação e filtros); canceladas nunca entram | `READ_COURSE` |
 | `POST` | `/admin/courses/:courseId/registrations` | inscrição pela equipe `{ userDataId }`, já confirmada; ignora prazo, status e fim; respeita a lotação | `UPDATE_COURSE` |
 | `PATCH` | `/admin/registrations/:registrationId/confirm` | `{ confirmed: boolean }` (confirma ou desconfirma) | `UPDATE_COURSE` |
 | `PATCH` | `/admin/courses/:courseId/registrations/confirm-all` | confirma as pendentes → `{ confirmed }` | `UPDATE_COURSE` |
@@ -638,6 +638,7 @@ Páginas públicas de convênio (ex.: Unimed: tabela de preços, documentos, des
 | `POST` | `/admin/courses/:courseId/start` | status → `IN_PROGRESS` (exige ao menos uma inscrição; não confirmadas não impedem) | `UPDATE_COURSE` |
 | `PATCH` | `/admin/courses/:courseId/complete` | `IN_PROGRESS` → `COMPLETED`, sempre à mão; outro status → 409 → `{ id, status }` | `UPDATE_COURSE` |
 | `PATCH` | `/admin/registrations/:registrationId/attendance` | `{ attended: true\|false\|null }` → `{ id, attended }` | `UPDATE_COURSE` |
+| `PATCH` | `/admin/registrations/:registrationId` | observação da equipe: `{ notes: string \| null }` → 200 `{ id, notes }` (ver "Observação da inscrição") | `UPDATE_COURSE` |
 | `PATCH` | `/admin/courses/:courseId/registrations/attendance` | `{ attended: boolean }` nas confirmadas ainda sem marcar → `{ updated }` | `UPDATE_COURSE` |
 | `POST` | `/admin/registrations/:registrationId/ficha` | ficha em PDF (multipart, até 15 MB) → 201 `{ filename }`; substitui a anterior | `UPDATE_COURSE` |
 | `GET` | `/admin/registrations/:registrationId/ficha` | o PDF, inline; sem ficha → 404 "Ficha não encontrada." | `READ_COURSE` |
@@ -669,6 +670,15 @@ O site usa a mesma regra (`utils/course-status.ts` no front).
 - O painel mostra Presente/Faltou depois que o curso começou.
 - Sai na planilha `registrations` (coluna "Presença").
 - O sistema não emite certificado; quem emite é a FAEP.
+
+**Observação da inscrição** (SR-197; `usecase/registration-notes.ts`, coluna `courseUserRegistration.notes`):
+- Texto livre da equipe sobre a inscrição ("chega às 9h", "precisa de rampa"). Fica **só no painel**: não sai no site, nas exportações nem nos documentos.
+- `PATCH /admin/registrations/:registrationId` com `{ notes }`. `notes` é obrigatório (hoje é o único campo da rota): ausente → 400 do Ajv `Informe o campo "notes".`.
+- As pontas são aparadas; as quebras de linha e os espaços do meio ficam como digitados. `""`, só espaços ou `null` apagam (grava `null`).
+- Até 500 letras, contadas depois de aparar → senão 400 `A observação pode ter até 500 letras.`, sem gravar.
+- Inscrição inexistente ou cancelada → 404 `Registration not found`.
+- Resposta: `{ id, notes }`, com o texto como foi gravado. A lista de inscrições traz `notes` em cada item.
+- **Auditoria:** `Editou a observação da inscrição de "JOAO DA SILVA"` (o alvo é a pessoa inscrita, como na presença; sem alvo, `Editou a observação de uma inscrição`). Em `changes`, o campo é `registrationNotes` ("Observação"), com o antes e o depois; o painel precisa do rótulo em `lib/audit-fields.ts`. O campo é outro, e não `notes`, porque `notes` já é "Observações" nas empresas e no Financeiro. Cancelar a inscrição mostra a observação que ela tinha.
 
 ### Salas
 | Método | Path | O que faz | Auth |
@@ -1123,7 +1133,7 @@ Nomes como estão no `prisma/schema.prisma` (alguns em minúsculas). Detalhe de 
 | `CoursePhoto` | id, courseId, url, caption, isDeleted |
 | `CourseSession` | um horário da programação do curso (decisão 008, SR-162): id, courseId (FK), startTime, endTime (hora de parede; CHECK `CourseSession_time_order` fim > início e `CourseSession_same_day` no mesmo dia, no máximo à meia-noite seguinte), roomId? (FK→room) **ou** externalPlaceId? (FK→ExternalPlace) (CHECK `CourseSession_one_place`: exatamente um), isDeleted. FKs `Restrict`. Índices (roomId, startTime) e (courseId, startTime). Migrations em Cursos, "Programação, sala principal e vagas". Gravado só pelo `saveWithSchedule` |
 | `ExternalPlace` | local fora do Sindicato onde acontece parte de um curso (decisão 008, SR-162): id, name, nameSearch (trigger `ExternalPlace_fill_search`; único entre os ativos, índice parcial `ExternalPlace_nameSearch_active_key`), description? (texto livre, aparece no site), isDeleted |
-| `courseUserRegistration` | id, courseId, userDataId, confirmed, attended (null/true/false), isDeleted — única ativa por (curso, pessoa) |
+| `courseUserRegistration` | id, courseId, userDataId, confirmed, attended (null/true/false), notes? (observação da equipe, até 500), isDeleted — única ativa por (curso, pessoa) |
 | `registrationFicha` | id, registrationId (único, cascade), data (Bytes), filename, mimeType |
 | `room` | id, name (único entre ativas), description, maxCapacity, addressId, isDeleted |
 | `RoomBooking` | id, type (EVENT/MEETING), title, titleSearch, description, publicOnSite, publicDescription, roomId (cascade), startTime, endTime (CHECK fim > início), responsibleUserDataId (SetNull), responsibleName, seriesId, isDeleted |
