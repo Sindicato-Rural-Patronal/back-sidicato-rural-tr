@@ -119,6 +119,8 @@ model UserData {
   publicContact      PublicContact?
   // Reservas de sala (eventos/reuniões) em que a pessoa é a responsável
   roomBookings       RoomBooking[]
+  // Gestões da diretoria em que a pessoa está (decisão 009). Só relação: a coluna fica em BoardMember.
+  boardMemberships   BoardMember[]
   // Propriedade marcada como principal (endereço usado na ficha). Sem FK formal:
   // guarda o id de uma Property do próprio usuário.
   primaryPropertyId String?
@@ -1100,6 +1102,56 @@ model PublicContact {
   order      Int      @default(0)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+}
+
+// Diretoria no site (decisão 009, migration 20261217120000_board_terms).
+// Na migration, e não aqui (o `migrate diff` não enxerga CHECK nem índice parcial):
+//   BoardTerm_dates                              "endDate" >= "startDate";
+//   BoardMember_term_section_person_active_key   único (termId, section, userDataId) entre os ativos.
+// As FKs são Restrict: excluir é soft-delete, nenhum DELETE apaga membro em cascata.
+/// Gestão (mandato) da diretoria do Sindicato (decisão 009). O site mostra a gestão atual (`currentTerm`, lib/board.ts).
+model BoardTerm {
+  id          String        @id @default(uuid())
+  /// Nome livre, aparece no site: "Gestão 2024–2027"
+  name        String
+  /// data pura (decisão 004): primeiro dia do mandato
+  startDate   DateTime
+  /// data pura (decisão 004): último dia do mandato. Só informa: não tira a gestão do site
+  endDate     DateTime
+  /// false = rascunho: não aparece no site
+  isPublished Boolean       @default(false)
+  members     BoardMember[]
+  isDeleted   Boolean       @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([isPublished, startDate])
+}
+
+/// Uma pessoa numa gestão da diretoria, com grupo, cargo e ordem (decisão 009).
+model BoardMember {
+  id           String    @id @default(uuid())
+  term         BoardTerm @relation(fields: [termId], references: [id], onDelete: Restrict)
+  termId       String
+  userData     UserData  @relation(fields: [userDataId], references: [id], onDelete: Restrict)
+  userDataId   String
+  /// Grupo da lista fixa `lib/board-sections.ts`: DIRETORIA, CONSELHO_FISCAL ou DELEGADOS
+  section      String
+  /// Cargo como aparece no site ("Presidente", "1º Tesoureiro"). Opcional
+  position     String?
+  /// Suplente (false = titular)
+  isSubstitute Boolean   @default(false)
+  /// Mostrar no site a foto do cadastro (UserData.avatar), só com a autorização de uso de imagem
+  showPhoto    Boolean   @default(false)
+  order        Int       @default(0)
+  isDeleted    Boolean   @default(false)
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([termId, order])
+  @@index([userDataId])
 }
 
 // Notificações do painel (sino): eventos de ações públicas/self-service
