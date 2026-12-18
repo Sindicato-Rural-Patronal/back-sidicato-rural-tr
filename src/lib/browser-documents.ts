@@ -26,6 +26,11 @@ export const BROWSER_DOCUMENTS = {
     'lista-presenca': { name: 'Lista de presença',
 permissions: ['READ_COURSE'],
 cita: ['CPF'] },
+    // Termo de uso de imagem: a lista dos inscritos do curso, com nome e CPF,
+    // para assinar (SR-173). A mesma permissão da lista de presença.
+    'termo-uso-imagem': { name: 'Termo de uso de imagem',
+permissions: ['READ_COURSE'],
+cita: ['CPF'] },
     // Uma ficha ou "Exportar todas as fichas" (lê /admin/users/:id).
     'ficha-inscricao': {
         name: 'Ficha de inscrição',

@@ -330,7 +330,7 @@ schema: schema('POST') },
             schema: {
                 tags: ['Admin — Export'],
                 summary: 'Registrar na auditoria um documento gerado no navegador',
-                description: `O painel chama ao gerar um PDF que ele mesmo monta (lista de presença, fichas, Agenda, PDFs do Financeiro e da Unimed, relatório de cadastros em PDF). Grava uma linha EXPORT na auditoria (área "Exportação", caminho \`/admin/export/documents/<kind>\`) e responde 204, sem corpo. Não devolve dado nenhum: é trilha, não barreira.
+                description: `O painel chama ao gerar um PDF que ele mesmo monta (lista de presença, termo de uso de imagem, fichas, Agenda, PDFs do Financeiro e da Unimed, relatório de cadastros em PDF). Grava uma linha EXPORT na auditoria (área "Exportação", caminho \`/admin/export/documents/<kind>\`) e responde 204, sem corpo. Não devolve dado nenhum: é trilha, não barreira.
 
 - \`linhas\` (obrigatório): quantos registros o documento tem (0 a ${DOCUMENT_LIMITS.linhas}).
 - \`alvo\`: o que o documento cobre, em palavras curtas (até ${DOCUMENT_LIMITS.alvo}): o nome do curso, da pessoa, o período, "Nº 123 · COOP LTDA".

@@ -824,6 +824,7 @@ Testes do `pdfDoNavegador` (SR-125): `usecase/__tests__/export-pdf-navegador_tes
   | kind | documento | permissão | dados citados no alvo |
   |---|---|---|---|
   | `lista-presenca` | Lista de presença | `READ_COURSE` | CPF |
+  | `termo-uso-imagem` | Termo de uso de imagem (os inscritos do curso, com nome e CPF, para assinar; SR-173) | `READ_COURSE` | CPF |
   | `ficha-inscricao` | Ficha de inscrição (uma ou todas) | `READ_COURSE` e `READ_USER` | CPF, Nascimento, Telefone, E-mail, Endereço, Etnia, Renda familiar |
   | `agenda` | Agenda (Painel Geral › Imprimir) | `READ_COURSE` | Responsável |
   | `financeiro` | Relatório do Financeiro ("Baixar PDF") | `READ_FINANCE` | — |

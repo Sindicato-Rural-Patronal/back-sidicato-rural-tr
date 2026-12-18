@@ -116,6 +116,52 @@ statusCode: 204 });
             .toBe('Gerou o documento "Relatório de receitas: Novembro/2026 · 5 registros · com CNPJ / CPF"');
     });
 
+    it('termo de uso de imagem: 204 com READ_COURSE, a linha cita o CPF e diz o documento (SR-173)', async () => {
+        const before = await exportLines();
+        const res = await send('termo-uso-imagem', { alvo: 'HORTA',
+ids: [COURSE_ID],
+linhas: 12 }, courseOnly);
+        expect(res.statusCode, res.body).toBe(204);
+        expect(res.body).toBe('');
+        expect(await exportLines()).toBe(before + 1);
+
+        const log = await lastExport();
+        const actor = await prisma.userAdmin.findFirstOrThrow({ where: { username: 'doc.cursos' } });
+        expect(log).toMatchObject({
+            actorId: actor.id,
+            method: 'EXPORT',
+            path: '/admin/export/documents/termo-uso-imagem',
+            entity: 'Exportação',
+            targetLabel: 'Termo de uso de imagem: HORTA · 12 registros · com CPF',
+            statusCode: 204,
+        });
+        expect(log!.details).toEqual({
+            formato: 'pdf',
+            modelo: 'Termo de uso de imagem',
+            campos: [],
+            escopo: 'seleção',
+            filtros: [],
+            linhas: 12,
+            documento: 'termo-uso-imagem',
+            alvo: 'HORTA',
+            ids: [COURSE_ID],
+        });
+
+        const list = await get('/admin/audit-logs?action=export&q=imagem');
+        expect(list.statusCode, list.body).toBe(200);
+        expect((list.json() as { data: { summary: string }[] }).data[0].summary)
+            .toBe('Gerou o documento "Termo de uso de imagem: HORTA · 12 registros · com CPF"');
+
+        // Sem READ_COURSE → 403, sem linha.
+        const blocked = await exportLines();
+        for (const auth of [financeOnly, userOnly]) {
+            const denied = await send('termo-uso-imagem', { linhas: 1 }, auth);
+            expect(denied.statusCode, denied.body).toBe(403);
+            expect(denied.json()).toEqual({ error: 'Forbidden' });
+        }
+        expect(await exportLines()).toBe(blocked);
+    });
+
     it('com 0 registros a linha não cita dado pessoal (SR-112)', async () => {
         const res = await send('agenda', { alvo: '05/10/2026 a 11/10/2026',
 linhas: 0,
@@ -154,6 +200,9 @@ modelo: 'Lista de presença' });
         const cases: [string, string, number][] = [
             ['lista-presenca', courseOnly, 204],
             ['agenda', courseOnly, 204],
+            ['termo-uso-imagem', courseOnly, 204],
+            ['termo-uso-imagem', financeOnly, 403],
+            ['termo-uso-imagem', userOnly, 403],
             ['ficha-inscricao', courseOnly, 403], // pede também READ_USER
             ['nota-empenho', courseOnly, 403],
             ['unimed-ficha', courseOnly, 403],

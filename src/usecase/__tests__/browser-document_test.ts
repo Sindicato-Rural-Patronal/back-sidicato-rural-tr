@@ -16,11 +16,14 @@ const run = (kind: BrowserDocumentKind, body: unknown) => useCase.execute(kind, 
 describe('a lista de documentos', () => {
     it('os tipos fechados, com nome e a permissão do documento', () => {
         expect(BROWSER_DOCUMENT_KINDS).toEqual([
-            'lista-presenca', 'ficha-inscricao', 'agenda', 'financeiro', 'relatorio-despesas', 'relatorio-receitas',
-            'nota-empenho', 'recibo',
+            'lista-presenca', 'termo-uso-imagem', 'ficha-inscricao', 'agenda', 'financeiro', 'relatorio-despesas',
+            'relatorio-receitas', 'nota-empenho', 'recibo',
             'unimed-ficha', 'unimed-termo-adesao', 'unimed-contrato', 'relatorio-cadastros',
         ]);
         expect(BROWSER_DOCUMENTS['lista-presenca'].permissions).toEqual(['READ_COURSE']);
+        expect(BROWSER_DOCUMENTS['termo-uso-imagem']).toEqual({ name: 'Termo de uso de imagem',
+permissions: ['READ_COURSE'],
+cita: ['CPF'] });
         expect(BROWSER_DOCUMENTS['ficha-inscricao'].permissions).toEqual(['READ_COURSE', 'READ_USER']);
         expect(BROWSER_DOCUMENTS.agenda.permissions).toEqual(['READ_COURSE']);
         for (const k of ['financeiro', 'relatorio-despesas', 'relatorio-receitas', 'nota-empenho', 'recibo'] as const) {
@@ -65,6 +68,41 @@ linhas: 12 });
                 ids: ['c1'],
             },
         });
+    });
+
+    it('termo de uso de imagem: alvo com o curso, os registros e o CPF; a frase diz o documento (SR-173)', () => {
+        const r = run('termo-uso-imagem', { alvo: 'HORTA',
+ids: ['c1'],
+linhas: 12 });
+        expect(r.error).toBeUndefined();
+        expect(r.log).toEqual({
+            path: '/admin/export/documents/termo-uso-imagem',
+            targetLabel: 'Termo de uso de imagem: HORTA · 12 registros · com CPF',
+            details: {
+                formato: 'pdf',
+                modelo: 'Termo de uso de imagem',
+                campos: [],
+                escopo: 'seleção',
+                filtros: [],
+                linhas: 12,
+                documento: 'termo-uso-imagem',
+                alvo: 'HORTA',
+                ids: ['c1'],
+            },
+        });
+        expect(browserDocumentOfPath(r.log!.path)).toBe('termo-uso-imagem');
+        const entry = { method: 'EXPORT',
+path: r.log!.path,
+entity: 'Exportação',
+details: r.log!.details };
+        expect(describeAuditAction({ ...entry,
+targetLabel: r.log!.targetLabel }))
+            .toBe('Gerou o documento "Termo de uso de imagem: HORTA · 12 registros · com CPF"');
+        expect(describeAuditAction({ ...entry,
+targetLabel: null })).toBe('Gerou o documento "Termo de uso de imagem"');
+        // Com 0 registros não cita o CPF (SR-112).
+        expect(run('termo-uso-imagem', { alvo: 'HORTA',
+linhas: 0 }).log!.targetLabel).toBe('Termo de uso de imagem: HORTA · 0 registros');
     });
 
     it('sem alvo nem ids: o nome do documento e escopo "todos"; documento sem dado pessoal não cita nada', () => {
