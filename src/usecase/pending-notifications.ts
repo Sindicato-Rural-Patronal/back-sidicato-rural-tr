@@ -4,6 +4,7 @@ import type {
     PendingNotificationsRepository,
     PendingRoomBooking,
 } from '../ports/external/pending-notifications-repository.js';
+import { isNationalHoliday } from '../lib/feriados.js';
 
 // Pendências do painel (sino de notificações), calculadas na hora a partir dos
 // dados — nada é gravado. Cada tipo só é consultado quando o admin tem a
@@ -26,7 +27,7 @@ const BRASILIA_OFFSET_MS = 3 * 60 * 60 * 1000;
 const COURSE_ITEMS_LIMIT = 10;
 /** Nomes citados no texto antes do "e mais N". */
 const NAMES_IN_BODY = 3;
-/** Cotações do dia passam a ser cobradas a partir desta hora (Brasília), de segunda a sexta. */
+/** Cotações do dia passam a ser cobradas a partir desta hora (Brasília), de segunda a sexta, fora os feriados nacionais. */
 const QUOTES_DEADLINE_HOUR = 11;
 /** Curso que não foi iniciado no sistema só é cobrado se terminou há no máximo estes dias. */
 const OVERDUE_WINDOW_DAYS = 30;
@@ -78,12 +79,16 @@ function unconfirmedText(n: number): string {
 
 const courseLink = (id: string) => `/admin/cursos?curso=${id}&aba=inscricoes`;
 
+/**
+ * Pendências dos cursos. Curso sem inscrição ativa não cobra início nem conclusão
+ * ("Confirmar início" recusa curso sem inscrição): só aparece no aviso de hoje.
+ */
 async function coursePendings(
     repo: PendingNotificationsRepository,
     today: Date,
 ): Promise<PendingNotification[]> {
     const tomorrow = addDays(today, 1);
-    const [startingToday, notStarted, endedInProgress, upcoming] = await Promise.all([
+    const [startingToday, startedNotStarted, endedNotStarted, endedInProgress, upcoming] = await Promise.all([
         repo.listCourses({
             statuses: [...OPEN_STATUSES],
             startFrom: today,
@@ -91,16 +96,28 @@ async function coursePendings(
             orderBy: 'startTime',
             take: TODAY_FETCH_CAP,
         }),
+        // Já começou, ainda não terminou e não foi iniciado no sistema.
         repo.listCourses({
             statuses: [...OPEN_STATUSES],
             startBefore: today,
-            endFrom: addDays(today, -OVERDUE_WINDOW_DAYS),
+            endFrom: today,
+            onlyWithRegistrations: true,
             orderBy: 'startTime',
+            take: COURSE_ITEMS_LIMIT,
+        }),
+        // Já terminou sem nunca ser iniciado: um item só, que já diz tudo o que falta.
+        repo.listCourses({
+            statuses: [...OPEN_STATUSES],
+            endFrom: addDays(today, -OVERDUE_WINDOW_DAYS),
+            endBefore: today,
+            onlyWithRegistrations: true,
+            orderBy: 'endTime',
             take: COURSE_ITEMS_LIMIT,
         }),
         repo.listCourses({
             statuses: ['IN_PROGRESS'],
             endBefore: today,
+            onlyWithRegistrations: true,
             orderBy: 'endTime',
             take: COURSE_ITEMS_LIMIT,
         }),
@@ -132,7 +149,7 @@ async function coursePendings(
         });
     }
 
-    for (const c of notStarted.slice(0, COURSE_ITEMS_LIMIT)) {
+    for (const c of startedNotStarted.slice(0, COURSE_ITEMS_LIMIT)) {
         items.push({
             type: 'COURSE_START_OVERDUE',
             title: `Curso não iniciado no sistema: ${c.name}`,
@@ -143,10 +160,18 @@ async function coursePendings(
         });
     }
 
-    for (const c of endedInProgress.slice(0, COURSE_ITEMS_LIMIT)) {
+    // Curso que terminou: o mesmo tipo antes e depois de "Confirmar início", com o
+    // texto do que ainda falta. Terminados há mais tempo primeiro.
+    const ended = [
+        ...endedNotStarted.map(c => ({ c,
+todo: 'confirme o início, marque a presença e conclua' })),
+        ...endedInProgress.map(c => ({ c,
+todo: 'marque a presença e conclua' })),
+    ].sort((a, b) => a.c.endTime.getTime() - b.c.endTime.getTime());
+    for (const { c, todo } of ended.slice(0, COURSE_ITEMS_LIMIT)) {
         items.push({
             type: 'COURSE_END_NOT_COMPLETED',
-            title: `Curso terminou: marque a presença e conclua — ${c.name}`,
+            title: `Curso terminou: ${todo} — ${c.name}`,
             body: `Terminou em ${dayMonth(c.endTime)}`,
             count: 1,
             link: courseLink(c.id),
@@ -208,7 +233,7 @@ async function quotePendings(
     clock: ReturnType<typeof brasiliaClock>,
 ): Promise<PendingNotification[]> {
     const weekday = clock.weekday >= 1 && clock.weekday <= 5;
-    if (!weekday || clock.hour < QUOTES_DEADLINE_HOUR) return [];
+    if (!weekday || isNationalHoliday(clock.today) || clock.hour < QUOTES_DEADLINE_HOUR) return [];
     const launched = await repo.countQuoteHistory(clock.today, addDays(clock.today, 1));
     if (launched > 0) return [];
     return [
@@ -250,46 +275,35 @@ async function userPendings(
     repo: PendingNotificationsRepository,
     today: Date,
 ): Promise<PendingNotification[]> {
-    const [partners, incomplete, expiring] = await Promise.all([
+    // Cadastros incompletos não entram (SR-210): há muitos cadastros antigos sem foto,
+    // propriedade ou nascimento, e o aviso nunca saía do sino. Seguem no cartão do
+    // Painel Geral e no filtro da lista de pessoas.
+    const [partners, expiring] = await Promise.all([
         repo.partnersWithoutLogo(NAMES_IN_BODY),
-        repo.countIncompleteRegistrations(),
         // Validade de hoje até hoje + 30 (inclusive).
         repo.membershipsExpiring(today, addDays(today, MEMBERSHIP_WINDOW_DAYS + 1), NAMES_IN_BODY),
     ]);
 
-    const items: PendingNotification[] = [
+    return [
         ...namedItem(partners, {
             type: 'PARTNER_WITHOUT_LOGO',
             title: 'Parceiros sem logo',
             link: '/admin/configuracoes?tab=parceiros',
             severity: 'info',
         }),
-    ];
-    if (incomplete > 0) {
-        items.push({
-            type: 'INCOMPLETE_REGISTRATIONS',
-            title: 'Cadastros incompletos',
-            body: null,
-            count: incomplete,
-            link: '/admin/usuarios?incomplete=true',
-            severity: 'info',
-        });
-    }
-    items.push(
         ...namedItem(expiring, {
             type: 'MEMBERSHIP_EXPIRING',
             title: 'Associações vencendo em 30 dias',
             link: '/admin/usuarios',
             severity: 'warning',
         }),
-    );
-    return items;
+    ];
 }
 
 /**
  * Pendências visíveis para um admin, conforme as permissões dele.
  * Ordem: avisos (warning) primeiro, depois informativos; dentro de cada grupo,
- * cursos, reservas de sala, cotações, galerias e cadastros.
+ * cursos, reservas de sala, cotações, galerias e pessoas (parceiros e associações).
  */
 export async function computePendingNotifications(
     repo: PendingNotificationsRepository,

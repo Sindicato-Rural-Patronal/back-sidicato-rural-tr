@@ -6,7 +6,6 @@ import type {
     PendingNotificationsRepository,
     RoomBookingsOverlap,
 } from '../../ports/external/pending-notifications-repository.js';
-import { buildUserListWhere } from './list-filters.js';
 
 export function createPendingNotificationsAdapter(
     prisma: PrismaClient,
@@ -17,6 +16,8 @@ export function createPendingNotificationsAdapter(
 // Inscrição que ainda espera a equipe confirmar.
 const unconfirmedRegistration = { confirmed: false,
 isDeleted: false } as const;
+// Inscrição ativa, confirmada ou não.
+const activeRegistration = { isDeleted: false } as const;
 
 type CourseRow = {
     id: string;
@@ -45,9 +46,10 @@ class PendingNotificationsAdapter implements PendingNotificationsRepository {
                 status: { in: filter.statuses },
                 ...(startTime && { startTime }),
                 ...(endTime && { endTime }),
-                ...(filter.onlyWithUnconfirmed && {
-                    courseUserRegistration: { some: unconfirmedRegistration },
-                }),
+                // Inscrição sem confirmar já é inscrição ativa: com os dois filtros, vale o mais estrito.
+                ...(filter.onlyWithUnconfirmed
+                    ? { courseUserRegistration: { some: unconfirmedRegistration } }
+                    : filter.onlyWithRegistrations && { courseUserRegistration: { some: activeRegistration } }),
             },
             select: {
                 id: true,
@@ -115,12 +117,6 @@ tradeName: string | null
 }) => r.tradeName?.trim() || r.name,
             ),
         };
-    }
-
-    countIncompleteRegistrations(): Promise<number> {
-        return this.prisma.userData.count({
-            where: buildUserListWhere({ incompleteRegistration: true }),
-        });
     }
 
     async membershipsExpiring(from: Date, before: Date, take: number): Promise<NamedCount> {

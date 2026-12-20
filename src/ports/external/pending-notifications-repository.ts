@@ -15,6 +15,8 @@ export type PendingCourseFilter = {
     endBefore?: Date;
     /** Só cursos com pelo menos uma inscrição ativa sem confirmar. */
     onlyWithUnconfirmed?: boolean;
+    /** Só cursos com pelo menos uma inscrição ativa (não excluída), confirmada ou não. */
+    onlyWithRegistrations?: boolean;
     /** Ordem crescente por este campo. */
     orderBy: 'startTime' | 'endTime';
     take: number;
@@ -58,8 +60,6 @@ export interface PendingNotificationsRepository {
     galleriesWithoutPhoto(take: number): Promise<NamedCount>;
     /** Empresas parceiras ativas sem logo (nome fantasia quando houver). */
     partnersWithoutLogo(take: number): Promise<NamedCount>;
-    /** Pessoas com cadastro incompleto — mesmo critério do filtro da lista de pessoas. */
-    countIncompleteRegistrations(): Promise<number>;
     /** Associados ativos com validade em [from, before), vencendo primeiro. */
     membershipsExpiring(from: Date, before: Date, take: number): Promise<NamedCount>;
     /** Reservas de sala não excluídas que ocupam algum momento de [from, before) — começam antes do fim e terminam depois do início. */

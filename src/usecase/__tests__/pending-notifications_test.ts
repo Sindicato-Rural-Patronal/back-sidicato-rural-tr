@@ -8,13 +8,15 @@ import type {
     RoomBookingsOverlap,
 } from '../../ports/external/pending-notifications-repository.js';
 
+/** Curso do repositório em memória: `activeCount` = inscrições ativas (não excluídas), confirmadas ou não. */
+type FakeCourse = PendingCourse & { activeCount: number };
+
 // Repositório em memória que aplica os filtros como o adapter do Prisma faria.
 class FakeRepo implements PendingNotificationsRepository {
-    courses: PendingCourse[] = [];
+    courses: FakeCourse[] = [];
     quoteDates: Date[] = [];
     galleries: string[] = [];
     partners: string[] = [];
-    incomplete = 0;
     members: {
         name: string;
         validUntil: Date;
@@ -37,6 +39,7 @@ class FakeRepo implements PendingNotificationsRepository {
             .filter(c => inRange(c.startTime, f.startFrom, f.startBefore))
             .filter(c => inRange(c.endTime, f.endFrom, f.endBefore))
             .filter(c => !f.onlyWithUnconfirmed || c.unconfirmedCount > 0)
+            .filter(c => !f.onlyWithRegistrations || c.activeCount > 0)
             .sort((a, b) => a[f.orderBy].getTime() - b[f.orderBy].getTime())
             .slice(0, f.take);
     }
@@ -56,11 +59,6 @@ names: this.galleries.slice(0, take) };
         this.calls.push('partnersWithoutLogo');
         return { total: this.partners.length,
 names: this.partners.slice(0, take) };
-    }
-
-    async countIncompleteRegistrations(): Promise<number> {
-        this.calls.push('countIncompleteRegistrations');
-        return this.incomplete;
     }
 
     async membershipsExpiring(from: Date, before: Date, take: number): Promise<NamedCount> {
@@ -97,11 +95,11 @@ isDeleted };
 
 let seq = 0;
 function course(
-    p: Partial<PendingCourse> & {
+    p: Partial<FakeCourse> & {
         start: string;
         end?: string;
     },
-): PendingCourse {
+): FakeCourse {
     seq += 1;
     return {
         id: p.id ?? `c${seq}`,
@@ -111,6 +109,8 @@ function course(
         startTime: new Date(`${p.start}Z`),
         endTime: new Date(`${p.end ?? p.start}Z`),
         unconfirmedCount: p.unconfirmedCount ?? 0,
+        // Sem dizer, o curso tem inscrição (as sem confirmar contam como ativas).
+        activeCount: p.activeCount ?? Math.max(p.unconfirmedCount ?? 0, 1),
     };
 }
 
@@ -122,7 +122,7 @@ describe('computePendingNotifications — permissões', () => {
     it('sem permissões não consulta nada', async () => {
         const repo = new FakeRepo();
         repo.galleries = ['FAEP'];
-        repo.incomplete = 5;
+        repo.partners = ['Coamo'];
         expect(await computePendingNotifications(repo, [], THU_NOON)).toEqual([]);
         expect(repo.calls).toEqual([]);
     });
@@ -130,7 +130,7 @@ describe('computePendingNotifications — permissões', () => {
     it('só consulta o que a permissão permite', async () => {
         const repo = new FakeRepo();
         repo.galleries = ['FAEP'];
-        repo.incomplete = 5;
+        repo.partners = ['Coamo'];
         repo.courses = [course({ start: '2026-09-17T19:00:00',
 unconfirmedCount: 2 })];
         const result = await computePendingNotifications(repo, ['READ_BANNER'], THU_NOON);
@@ -138,10 +138,9 @@ unconfirmedCount: 2 })];
         expect(repo.calls).toEqual(['galleriesWithoutPhoto']);
     });
 
-    it('READ_USER traz parceiros, cadastros incompletos e associações', async () => {
+    it('READ_USER traz parceiros e associações; cadastros incompletos ficam fora do sino', async () => {
         const repo = new FakeRepo();
         repo.partners = ['Coamo'];
-        repo.incomplete = 4;
         repo.members = [{ name: 'Ana',
 validUntil: new Date('2026-09-20T00:00:00Z') }];
         const result = await computePendingNotifications(repo, ['READ_USER'], THU_NOON);
@@ -162,15 +161,9 @@ validUntil: new Date('2026-09-20T00:00:00Z') }];
                 link: '/admin/configuracoes?tab=parceiros',
                 severity: 'info',
             },
-            {
-                type: 'INCOMPLETE_REGISTRATIONS',
-                title: 'Cadastros incompletos',
-                body: null,
-                count: 4,
-                link: '/admin/usuarios?incomplete=true',
-                severity: 'info',
-            },
         ]);
+        // Nem consulta: o cartão do Painel Geral usa a lista de pessoas.
+        expect(repo.calls.sort()).toEqual(['membershipsExpiring', 'partnersWithoutLogo']);
     });
 
     it('omite avisos com contagem zero', async () => {
@@ -259,17 +252,57 @@ end: '2026-09-17T22:00:00' }),
             new Date('2026-09-18T03:30:00Z'),
         );
         expect(result.map(n => [n.type, n.body])).toEqual([
-            ['COURSE_START_OVERDUE', 'Começou em 17/09'],
+            ['COURSE_END_NOT_COMPLETED', 'Terminou em 17/09'],
         ]);
     });
 
-    it('curso não iniciado: só PUBLIC/PRIVATE e terminado há no máximo 30 dias', async () => {
+    it('curso que já começou, não terminou e não foi iniciado no sistema: só PUBLIC/PRIVATE', async () => {
+        const repo = new FakeRepo();
+        repo.courses = [
+            course({
+                id: 'ok',
+                name: 'Em curso',
+                start: '2026-09-15T08:00:00',
+                end: '2026-09-18T17:00:00',
+            }),
+            // Termina hoje, mais tarde: ainda não terminou.
+            course({ name: 'Termina hoje',
+start: '2026-09-16T08:00:00',
+end: '2026-09-17T22:00:00' }),
+            course({ name: 'Rascunho',
+status: 'UNPUBLISHED',
+start: '2026-09-15T08:00:00',
+end: '2026-09-18T17:00:00' }),
+            course({ name: 'Iniciado',
+status: 'IN_PROGRESS',
+start: '2026-09-15T08:00:00',
+end: '2026-09-18T17:00:00' }),
+        ];
+        const result = await computePendingNotifications(repo, ['READ_COURSE'], THU_NOON);
+        expect(result).toEqual([
+            {
+                type: 'COURSE_START_OVERDUE',
+                title: 'Curso não iniciado no sistema: Em curso',
+                body: 'Começou em 15/09',
+                count: 1,
+                link: '/admin/cursos?curso=ok&aba=inscricoes',
+                severity: 'warning',
+            },
+            expect.objectContaining({
+                type: 'COURSE_START_OVERDUE',
+                title: 'Curso não iniciado no sistema: Termina hoje',
+                body: 'Começou em 16/09',
+            }),
+        ]);
+    });
+
+    it('curso que terminou sem ser iniciado: um item só, que já diz o que falta, até 30 dias depois do fim', async () => {
         const repo = new FakeRepo();
         repo.courses = [
             course({
                 id: 'ok',
                 name: 'Recente',
-                start: '2026-09-15T08:00:00',
+                start: '2026-09-14T08:00:00',
                 end: '2026-09-15T17:00:00',
             }),
             course({ name: 'Limite',
@@ -286,44 +319,76 @@ status: 'COMPLETED',
 start: '2026-09-15T08:00:00' }),
         ];
         const result = await computePendingNotifications(repo, ['READ_COURSE'], THU_NOON);
+        expect(result.map(n => n.type)).toEqual(['COURSE_END_NOT_COMPLETED', 'COURSE_END_NOT_COMPLETED']);
         expect(result.map(n => n.title)).toEqual([
-            'Curso não iniciado no sistema: Limite',
-            'Curso não iniciado no sistema: Recente',
+            'Curso terminou: confirme o início, marque a presença e conclua — Limite',
+            'Curso terminou: confirme o início, marque a presença e conclua — Recente',
         ]);
         expect(result[1]).toEqual({
-            type: 'COURSE_START_OVERDUE',
-            title: 'Curso não iniciado no sistema: Recente',
-            body: 'Começou em 15/09',
+            type: 'COURSE_END_NOT_COMPLETED',
+            title: 'Curso terminou: confirme o início, marque a presença e conclua — Recente',
+            body: 'Terminou em 15/09',
             count: 1,
             link: '/admin/cursos?curso=ok&aba=inscricoes',
             severity: 'warning',
         });
     });
 
-    it('curso em andamento que terminou antes de hoje pede presença e conclusão', async () => {
+    it('depois de "Confirmar início", o mesmo item (mesmo tipo) passa a pedir só presença e conclusão', async () => {
+        const repo = new FakeRepo();
+        const c = course({ id: 'x',
+name: 'Soja',
+start: '2026-09-14T08:00:00',
+end: '2026-09-15T17:00:00' });
+        repo.courses = [c];
+        const before = await computePendingNotifications(repo, ['READ_COURSE'], THU_NOON);
+
+        repo.courses = [{ ...c,
+status: 'IN_PROGRESS' }];
+        const after = await computePendingNotifications(repo, ['READ_COURSE'], THU_NOON);
+
+        expect(before.map(n => [n.type, n.title])).toEqual([
+            ['COURSE_END_NOT_COMPLETED', 'Curso terminou: confirme o início, marque a presença e conclua — Soja'],
+        ]);
+        expect(after.map(n => [n.type, n.title])).toEqual([
+            ['COURSE_END_NOT_COMPLETED', 'Curso terminou: marque a presença e conclua — Soja'],
+        ]);
+        expect(after[0].link).toBe(before[0].link);
+    });
+
+    it('curso sem inscrição ativa não cobra início nem conclusão; o de hoje segue informativo', async () => {
         const repo = new FakeRepo();
         repo.courses = [
+            course({ name: 'Já começou',
+start: '2026-09-15T08:00:00',
+end: '2026-09-18T17:00:00',
+activeCount: 0 }),
+            course({ name: 'Já terminou',
+start: '2026-09-14T08:00:00',
+end: '2026-09-15T17:00:00',
+activeCount: 0 }),
             course({
-                name: 'Ontem',
+                name: 'Iniciado e esvaziado',
                 status: 'IN_PROGRESS',
                 start: '2026-09-14T08:00:00',
                 end: '2026-09-16T17:00:00',
+                activeCount: 0,
             }),
-            course({
-                name: 'Hoje',
-                status: 'IN_PROGRESS',
-                start: '2026-09-14T08:00:00',
-                end: '2026-09-17T23:00:00',
-            }),
+            course({ id: 'h',
+name: 'Hoje',
+start: '2026-09-17T19:00:00',
+activeCount: 0 }),
         ];
         const result = await computePendingNotifications(repo, ['READ_COURSE'], THU_NOON);
         expect(result).toEqual([
-            expect.objectContaining({
-                type: 'COURSE_END_NOT_COMPLETED',
-                title: 'Curso terminou: marque a presença e conclua — Ontem',
-                body: 'Terminou em 16/09',
-                severity: 'warning',
-            }),
+            {
+                type: 'COURSE_STARTS_TODAY',
+                title: 'Curso começa hoje: Hoje',
+                body: null,
+                count: 0,
+                link: '/admin/cursos?curso=h&aba=inscricoes',
+                severity: 'info',
+            },
         ]);
     });
 
@@ -374,6 +439,29 @@ unconfirmedCount: 9 }),
         ]);
     });
 
+    it('terminados sem iniciar e em andamento formam uma lista só, terminados há mais tempo primeiro', async () => {
+        const repo = new FakeRepo();
+        repo.courses = [
+            course({ name: 'Andamento 16',
+status: 'IN_PROGRESS',
+start: '2026-09-10T08:00:00',
+end: '2026-09-16T17:00:00' }),
+            course({ name: 'Sem iniciar 14',
+start: '2026-09-14T08:00:00',
+end: '2026-09-14T17:00:00' }),
+            course({ name: 'Andamento 12',
+status: 'IN_PROGRESS',
+start: '2026-09-10T08:00:00',
+end: '2026-09-12T17:00:00' }),
+        ];
+        const result = await computePendingNotifications(repo, ['READ_COURSE'], THU_NOON);
+        expect(result.map(n => n.title)).toEqual([
+            'Curso terminou: marque a presença e conclua — Andamento 12',
+            'Curso terminou: confirme o início, marque a presença e conclua — Sem iniciar 14',
+            'Curso terminou: marque a presença e conclua — Andamento 16',
+        ]);
+    });
+
     it('limita a 10 itens por tipo, com os pendentes de hoje primeiro', async () => {
         const repo = new FakeRepo();
         const today = Array.from({ length: 12 }, (_, i) =>
@@ -388,9 +476,17 @@ unconfirmedCount: 9 }),
             course({
                 name: `Atrasado ${i}`,
                 start: `2026-09-${String(i + 1).padStart(2, '0')}T08:00:00`,
+                end: '2026-09-20T17:00:00',
             }),
         );
-        repo.courses = [...today, ...overdue];
+        const ended = Array.from({ length: 12 }, (_, i) =>
+            course({
+                name: `Terminado ${i}`,
+                status: i % 2 === 0 ? 'PUBLIC' : 'IN_PROGRESS',
+                start: `2026-09-${String(i + 1).padStart(2, '0')}T08:00:00`,
+            }),
+        );
+        repo.courses = [...today, ...overdue, ...ended];
         const result = await computePendingNotifications(repo, ['READ_COURSE'], THU_NOON);
 
         const todayItems = result.filter(n => n.type === 'COURSE_STARTS_TODAY');
@@ -402,6 +498,11 @@ unconfirmedCount: 9 }),
         const overdueItems = result.filter(n => n.type === 'COURSE_START_OVERDUE');
         expect(overdueItems).toHaveLength(10);
         expect(overdueItems[0].title).toBe('Curso não iniciado no sistema: Atrasado 0');
+        const endedItems = result.filter(n => n.type === 'COURSE_END_NOT_COMPLETED');
+        expect(endedItems).toHaveLength(10);
+        expect(endedItems.map(n => n.title.split(' — ')[1])).toEqual(
+            Array.from({ length: 10 }, (_, i) => `Terminado ${i}`),
+        );
     });
 });
 
@@ -450,6 +551,38 @@ describe('computePendingNotifications — cotações', () => {
         );
         expect(await computePendingNotifications(repo, ['READ_MARKET_QUOTE'], sunday)).toEqual([]);
         expect(repo.calls).toEqual([]);
+    });
+
+    it('não cobra nos feriados nacionais (Natal e Ano-Novo desta virada caem na sexta)', async () => {
+        const repo = new FakeRepo();
+        for (const noon of [
+            '2026-12-25T15:00:00Z', // Natal
+            '2027-01-01T15:00:00Z', // Ano-Novo
+            '2027-02-09T15:00:00Z', // terça de Carnaval
+            '2027-03-26T15:00:00Z', // Sexta-feira Santa
+            '2027-05-27T15:00:00Z', // Corpus Christi
+            '2026-11-20T15:00:00Z', // Consciência Negra
+        ]) {
+            expect(await computePendingNotifications(repo, ['READ_MARKET_QUOTE'], new Date(noon)), noon).toEqual([]);
+        }
+        expect(repo.calls).toEqual([]);
+
+        // Véspera e dia útil seguinte continuam cobrando.
+        for (const noon of ['2026-12-24T15:00:00Z', '2026-12-28T15:00:00Z', '2026-12-31T15:00:00Z']) {
+            expect(await computePendingNotifications(repo, ['READ_MARKET_QUOTE'], new Date(noon)), noon).toHaveLength(1);
+        }
+    });
+
+    it('o feriado é o dia de Brasília: 23:30 de 24/12 cobra, 23:30 de 25/12 não', async () => {
+        const repo = new FakeRepo();
+        // 23:30 de 24/12 em Brasília = 02:30Z de 25/12
+        expect(
+            await computePendingNotifications(repo, ['READ_MARKET_QUOTE'], new Date('2026-12-25T02:30:00Z')),
+        ).toHaveLength(1);
+        // 23:30 de 25/12 em Brasília = 02:30Z de 26/12
+        expect(
+            await computePendingNotifications(repo, ['READ_MARKET_QUOTE'], new Date('2026-12-26T02:30:00Z')),
+        ).toEqual([]);
     });
 
     it('lançamento de qualquer período do dia de Brasília resolve, inclusive às 23:30 BRT', async () => {
@@ -508,7 +641,7 @@ validUntil: new Date('2026-10-18T00:00:00Z') },
     it('avisos (warning) vêm antes dos informativos', async () => {
         const repo = new FakeRepo();
         repo.galleries = ['FAEP'];
-        repo.incomplete = 2;
+        repo.partners = ['Coamo'];
         repo.members = [{ name: 'Ana',
 validUntil: new Date('2026-09-25T00:00:00Z') }];
         repo.courses = [
@@ -529,7 +662,7 @@ unconfirmedCount: 2 }),
             ['info', 'COURSE_STARTS_TODAY'],
             ['info', 'REGISTRATIONS_UNCONFIRMED'],
             ['info', 'GALLERY_WITHOUT_PHOTO'],
-            ['info', 'INCOMPLETE_REGISTRATIONS'],
+            ['info', 'PARTNER_WITHOUT_LOGO'],
         ]);
     });
 });
