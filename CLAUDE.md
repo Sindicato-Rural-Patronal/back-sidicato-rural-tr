@@ -1085,7 +1085,30 @@ Testes do `pdfDoNavegador` (SR-125): `usecase/__tests__/export-pdf-navegador_tes
 - A leitura é por admin (`NotificationRead`).
 - Eventos com mais de 90 dias são apagados (no máximo uma vez por hora).
 
-**Pendências:** calculadas na hora (`usecase/pending-notifications.ts`), nada gravado. Ex.: `ROOM_BOOKINGS_TODAY` (`READ_COURSE`), com link para o Painel Geral no dia.
+**O aviso acompanha o assunto (SR-210):** assunto tratado conta como lido **para todos os admins** (sai do `unreadCount`, vem com `read: true`), sem gravar nada e sem migration. A regra fica em `lib/notification-events.ts` (`NOTIFICATION_SUBJECTS`, `handledNotificationIds`); o adapter consulta o assunto pelo `entityId`, em lote (no máximo uma consulta por assunto, só com os ids, na lista e na contagem).
+- `COURSE_REGISTRATION` (`entityId` = inscrição): tratado com a inscrição confirmada ou cancelada (excluir o curso ou a pessoa cancela as inscrições), ou com o curso excluído ou concluído.
+- `CONTACT_MESSAGE` (`entityId` = mensagem): tratado com a mensagem lida ou excluída. Voltar a "não lida" reabre o aviso para quem não o marcou no sino.
+- `INVITE_ACCEPTED`: só informativo, sem "tratado"; sai quando cada admin lê.
+- O `PATCH .../read` não mudou: grava a leitura também nos de assunto tratado.
+
+**Pendências:** calculadas na hora (`usecase/pending-notifications.ts`), nada gravado; cada grupo só com a permissão de leitura dele. "Hoje" é o dia de Brasília.
+
+| `type` | Permissão | Quando aparece | Título |
+|---|---|---|---|
+| `COURSE_STARTS_TODAY` | `READ_COURSE` | curso PUBLIC/PRIVATE que começa hoje; warning com inscrição sem confirmar, info sem | "Curso começa hoje: <nome>" |
+| `COURSE_START_OVERDUE` | `READ_COURSE` | curso PUBLIC/PRIVATE **com inscrição ativa** que começou antes de hoje e ainda não terminou | "Curso não iniciado no sistema: <nome>" ("Começou em DD/MM") |
+| `COURSE_END_NOT_COMPLETED` | `READ_COURSE` | curso **com inscrição ativa** que terminou antes de hoje: PUBLIC/PRIVATE (nunca iniciado, até 30 dias depois do fim) ou IN_PROGRESS | nunca iniciado: "Curso terminou: confirme o início, marque a presença e conclua — <nome>"; iniciado: "Curso terminou: marque a presença e conclua — <nome>" ("Terminou em DD/MM") |
+| `REGISTRATIONS_UNCONFIRMED` | `READ_COURSE` | inscrições sem confirmar nos cursos de amanhã até +7 dias (um item agregado) | "Inscrições aguardando confirmação" |
+| `ROOM_BOOKINGS_TODAY` | `READ_COURSE` | reservas de sala que ocupam algum momento de hoje; link para o Painel Geral no dia | "Reservas de sala hoje" |
+| `QUOTES_NOT_LAUNCHED` | `READ_MARKET_QUOTE` | dia útil, a partir das 11h, sem lançamento no dia; **não em feriado nacional** | "Cotações de hoje ainda não lançadas" |
+| `GALLERY_WITHOUT_PHOTO` | `READ_BANNER` | galerias ativas sem foto | "Galerias ativas sem foto" |
+| `PARTNER_WITHOUT_LOGO` | `READ_USER` | empresas parceiras sem logo | "Parceiros sem logo" |
+| `MEMBERSHIP_EXPIRING` | `READ_USER` | associados ativos com validade de hoje a +30 dias | "Associações vencendo em 30 dias" |
+
+- Curso sem inscrição ativa não cobra início nem conclusão ("Confirmar início" recusa curso sem inscrição). Curso terminado e nunca iniciado é **um item só**: o mesmo `type` antes e depois de "Confirmar início".
+- Até 10 itens por tipo de curso; warning antes de info.
+- **Feriados nacionais** (`lib/feriados.ts`, `isNationalHoliday`, função pura): 01/01, 21/04, 01/05, 07/09, 12/10, 02/11, 15/11, 20/11 e 25/12, mais Carnaval (segunda e terça), Sexta-feira Santa e Corpus Christi, contados da Páscoa.
+- "Cadastros incompletos" saiu do sino (SR-210): o cartão do Painel Geral usa `GET /admin/users?incompleteRegistration=true`.
 
 ### Painel Geral (`dashboard-router.ts`)
 | Método | Path | O que faz | Auth |
