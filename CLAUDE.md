@@ -1122,12 +1122,13 @@ READ_COURSE       courses: { total, public, private, unpublished, inProgress, co
 READ_USER         totalUsers (pessoas ativas, não só associados), membershipsExpiring30Days
 READ_USER_ADMIN   totalAdmins
 READ_CONTACT      unreadMessages
-READ_MARKET_QUOTE quotesToday: { launched, period: MORNING | AFTERNOON | null }
+READ_MARKET_QUOTE quotesToday: { launched, period: MORNING | AFTERNOON | null, holiday }
 ```
 
 - "Hoje" é o dia em Brasília (`brasiliaToday`).
 - `pendingConfirmation` = inscrições ativas sem confirmar em cursos que não terminaram.
 - `membershipsExpiring30Days` usa a mesma consulta do sino.
+- `quotesToday.holiday` (SR-210, campo novo que só acrescenta): `true` quando hoje (Brasília) é feriado nacional, pela mesma regra do sino (`isNationalHoliday`, `lib/feriados.ts`). Vem sempre junto do bloco, inclusive com `launched: true`; o painel usa para não cobrar as cotações no feriado. Quem não lê o campo continua funcionando.
 - O calendário do painel é `GET /admin/room-schedule`.
 
 ### Financeiro (`finance-router.ts`, `http/controllers/finance-controller.ts`)

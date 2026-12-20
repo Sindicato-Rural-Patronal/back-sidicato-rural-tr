@@ -19,6 +19,7 @@ import {
     bearer,
     createCourseWithSessions,
 } from './helpers/db.js';
+import { isNationalHoliday } from '../lib/feriados.js';
 
 let app: FastifyInstance;
 let prisma: PrismaClient;
@@ -69,6 +70,7 @@ type Stats = {
     quotesToday?: {
         launched: boolean;
         period: string | null;
+        holiday: boolean;
     };
 };
 
@@ -275,8 +277,11 @@ pendingConfirmation: 2 });
         expect(body.coursesStartingIn7Days).toBe(1);
         expect(body.membershipsExpiring30Days).toBe(1);
         expect(body.unreadMessages).toBe(2);
+        // holiday vem sempre (o schema da resposta o declara): é o dia de hoje que diz se é feriado.
         expect(body.quotesToday).toEqual({ launched: true,
-period: 'AFTERNOON' });
+period: 'AFTERNOON',
+holiday: isNationalHoliday(today()) });
+        expect(typeof body.quotesToday?.holiday).toBe('boolean');
         // 3 admins (super + os dois de permissão limitada).
         expect(body.totalAdmins).toBe(3);
         expect(body.totalUsers).toBeGreaterThan(0);

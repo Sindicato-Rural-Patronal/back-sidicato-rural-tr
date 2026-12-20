@@ -51,6 +51,8 @@ pendingConfirmation: int },
                 // MORNING | AFTERNOON | null
                 period: { type: 'string',
 nullable: true },
+                // Hoje (Brasília) é feriado nacional (SR-210).
+                holiday: { type: 'boolean' },
             },
         },
     },
@@ -95,7 +97,7 @@ export async function dashboardRouter(fastify: FastifyInstance, prisma: PrismaCl
 
 **\`READ_USER_ADMIN\`**: \`totalAdmins\` (contas de acesso ao painel) · **\`READ_CONTACT\`**: \`unreadMessages\` (mensagens de contato não lidas)
 
-**\`READ_MARKET_QUOTE\`**: \`quotesToday\` — \`{ launched, period }\`: se já houve lançamento hoje (Brasília) e qual foi o último período (\`MORNING\`/\`AFTERNOON\`, null quando nada foi lançado). É o fato puro: a regra de quando cobrar (dias úteis, a partir das 11h) fica no sino.`,
+**\`READ_MARKET_QUOTE\`**: \`quotesToday\` — \`{ launched, period, holiday }\`: se já houve lançamento hoje (Brasília), qual foi o último período (\`MORNING\`/\`AFTERNOON\`, null quando nada foi lançado) e se hoje é feriado nacional (\`holiday\`, SR-210: os fixos e os móveis contados da Páscoa, como no sino). São os fatos: a regra de quando cobrar (dias úteis fora dos feriados, a partir das 11h) fica no sino e no painel.`,
                 response: {
                     200: statsResponse,
                     401: errorResponse,

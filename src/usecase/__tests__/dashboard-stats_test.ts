@@ -163,16 +163,44 @@ names: [] });
             vi.mocked(mockDashboardRepo.lastQuotePeriodOfDay).mockResolvedValue('AFTERNOON');
             const { stats } = await makeUseCase().execute(ALL, new Date('2026-09-18T12:00:00.000Z'));
             expect(stats?.quotesToday).toEqual({ launched: true,
-period: 'AFTERNOON' });
+period: 'AFTERNOON',
+holiday: false });
             const [from, before] = vi.mocked(mockPendingRepo.countQuoteHistory).mock.calls[0];
             expect(from.toISOString()).toBe('2026-09-18T00:00:00.000Z');
             expect(before.toISOString()).toBe('2026-09-19T00:00:00.000Z');
         });
 
         it('sem lançamento: launched false e período null', async () => {
-            const { stats } = await makeUseCase().execute(ALL);
+            const { stats } = await makeUseCase().execute(ALL, new Date('2026-09-18T12:00:00.000Z'));
             expect(stats?.quotesToday).toEqual({ launched: false,
-period: null });
+period: null,
+holiday: false });
+        });
+
+        it('holiday diz se hoje é feriado nacional (SR-210): Natal, Ano-Novo e Carnaval sim, dia útil comum não', async () => {
+            const holidayAt = async (iso: string) =>
+                (await makeUseCase().execute(['READ_MARKET_QUOTE'], new Date(iso))).stats?.quotesToday?.holiday;
+            expect(await holidayAt('2026-12-25T15:00:00.000Z')).toBe(true); // Natal (sexta)
+            expect(await holidayAt('2027-01-01T15:00:00.000Z')).toBe(true); // Ano-Novo (sexta)
+            expect(await holidayAt('2027-02-09T15:00:00.000Z')).toBe(true); // terça de Carnaval
+            expect(await holidayAt('2026-12-21T15:00:00.000Z')).toBe(false); // segunda comum
+        });
+
+        it('o feriado é o dia de Brasília: 23:30 de 24/12 não, 23:30 de 25/12 sim', async () => {
+            const at = (iso: string) => makeUseCase().execute(['READ_MARKET_QUOTE'], new Date(iso));
+            // 23:30 de 24/12 em Brasília = 02:30Z de 25/12
+            expect((await at('2026-12-25T02:30:00.000Z')).stats?.quotesToday?.holiday).toBe(false);
+            // 23:30 de 25/12 em Brasília = 02:30Z de 26/12
+            expect((await at('2026-12-26T02:30:00.000Z')).stats?.quotesToday?.holiday).toBe(true);
+        });
+
+        it('o feriado não esconde o lançamento: launched e period continuam vindo', async () => {
+            vi.mocked(mockPendingRepo.countQuoteHistory).mockResolvedValue(1);
+            vi.mocked(mockDashboardRepo.lastQuotePeriodOfDay).mockResolvedValue('MORNING');
+            const { stats } = await makeUseCase().execute(['READ_MARKET_QUOTE'], new Date('2026-12-25T15:00:00.000Z'));
+            expect(stats?.quotesToday).toEqual({ launched: true,
+period: 'MORNING',
+holiday: true });
         });
     });
 
@@ -222,9 +250,10 @@ period: null });
         });
 
         it('só READ_MARKET_QUOTE devolve apenas quotesToday', async () => {
-            const { stats } = await makeUseCase().execute(['READ_MARKET_QUOTE']);
+            const { stats } = await makeUseCase().execute(['READ_MARKET_QUOTE'], new Date('2026-09-18T12:00:00.000Z'));
             expect(stats).toEqual({ quotesToday: { launched: false,
-period: null } });
+period: null,
+holiday: false } });
         });
     });
 });

@@ -7,6 +7,7 @@ import type { RoomRepository } from '../ports/external/room-repository.js';
 import type { ContactMessageRepository } from '../ports/external/contact-message-repository.js';
 import type { DashboardRepository, QuotePeriod } from '../ports/external/dashboard-repository.js';
 import type { PendingNotificationsRepository } from '../ports/external/pending-notifications-repository.js';
+import { isNationalHoliday } from '../lib/feriados.js';
 
 // Números do Painel Geral. Cada bloco só é consultado quando a regra do admin
 // permite ver aquele assunto — o que ele não pode ver simplesmente não vem na
@@ -66,6 +67,8 @@ export type DashboardStats = {
     quotesToday?: {
         launched: boolean;
         period: QuotePeriod | null;
+        /** Hoje (Brasília) é feriado nacional (SR-210): o painel não cobra as cotações. */
+        holiday: boolean;
     };
 };
 
@@ -150,7 +153,7 @@ pendingConfirmation },
 membershipsExpiring30Days: expiring.total };
     }
 
-    /** Lançamento de cotações de hoje (READ_MARKET_QUOTE). */
+    /** Lançamento de cotações de hoje e se hoje é feriado nacional (READ_MARKET_QUOTE). */
     private async quotesBlock(today: Date): Promise<DashboardStats> {
         const tomorrow = addDays(today, 1);
         const [launched, period] = await Promise.all([
@@ -158,7 +161,8 @@ membershipsExpiring30Days: expiring.total };
             this.dashboardRepository.lastQuotePeriodOfDay(today, tomorrow),
         ]);
         return { quotesToday: { launched: launched > 0,
-period } };
+period,
+holiday: isNationalHoliday(today) } };
     }
 
     async execute(permissions: string[] = [], now: Date = new Date()): Promise<DashboardStatsResponse> {
