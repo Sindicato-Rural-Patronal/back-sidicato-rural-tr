@@ -58,8 +58,8 @@ export async function notificationRouter(fastify: FastifyInstance, prisma: Prism
                 summary: 'Sino do painel: eventos e pendências',
                 description: `Qualquer admin logado. Só aparece o que a regra do admin permite ver.
 
-- \`events\`: inscrições em curso, mensagens de contato e convites aceitos dos últimos 30 dias (mais recentes primeiro, até 50); \`read\` = este admin já leu.
-- \`unreadCount\`: eventos não lidos na janela.
+- \`events\`: inscrições em curso, mensagens de contato e convites aceitos dos últimos 30 dias (mais recentes primeiro, até 50); \`read\` = este admin já leu **ou o assunto já foi tratado**, para todos os admins: inscrição confirmada, cancelada ou com o curso excluído ou concluído; mensagem lida ou excluída. O convite aceito só sai quando cada admin lê.
+- \`unreadCount\`: eventos não lidos na janela, sem os de assunto tratado.
 - \`pending\`: pendências calculadas na hora (não são gravadas); \`pendingCount\` = tamanho da lista.`,
                 response: {
                     200: {

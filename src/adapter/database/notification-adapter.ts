@@ -6,6 +6,8 @@ import type {
     NotificationRepository,
     NotificationScope,
 } from '../../ports/external/notification-repository.js';
+import type { NotificationRef } from '../../lib/notification-events.js';
+import { handledNotificationIds, subjectIdsOf } from '../../lib/notification-events.js';
 
 /** Eventos mais velhos que isso são apagados. */
 export const NOTIFICATION_RETENTION_DAYS = 90;
@@ -61,9 +63,19 @@ class PrismaNotificationPublisher implements NotificationPublisher {
     }
 }
 
-type Row = {
-    id: string;
-    type: string;
+// Assunto ainda aberto (SR-210; as regras estão em lib/notification-events.ts).
+// O que não casa (tratado ou sumido) deixa o aviso como lido para todos.
+const openRegistration = {
+    isDeleted: false,
+    confirmed: false,
+    course: { isDeleted: false,
+status: { not: 'COMPLETED' as const } },
+    userData: { isDeleted: false },
+};
+const openContactMessage = { isDeleted: false,
+read: false };
+
+type Row = NotificationRef & {
     title: string;
     body: string | null;
     link: string | null;
@@ -79,6 +91,35 @@ class NotificationAdapter implements NotificationRepository {
 createdAt: { gte: scope.since } };
     }
 
+    /**
+     * Avisos (entre `refs`) com o assunto já tratado. No máximo duas consultas,
+     * uma por assunto, só com os ids — nunca uma por aviso.
+     */
+    private async handled(refs: NotificationRef[]): Promise<Set<string>> {
+        const ids = subjectIdsOf(refs);
+        const none: { id: string }[] = [];
+        const [registrations, messages]: { id: string }[][] = await Promise.all([
+            ids.registration.length === 0
+                ? none
+                : this.prisma.courseUserRegistration.findMany({
+                    where: { id: { in: ids.registration },
+...openRegistration },
+                    select: { id: true },
+                }),
+            ids.contactMessage.length === 0
+                ? none
+                : this.prisma.contactMessage.findMany({
+                    where: { id: { in: ids.contactMessage },
+...openContactMessage },
+                    select: { id: true },
+                }),
+        ]);
+        return handledNotificationIds(refs, {
+            registration: new Set(registrations.map(r => r.id)),
+            contactMessage: new Set(messages.map(m => m.id)),
+        });
+    }
+
     async listVisible(scope: NotificationScope, limit: number): Promise<NotificationItem[]> {
         const rows: Row[] = await this.prisma.notification.findMany({
             where: this.visible(scope),
@@ -87,6 +128,7 @@ createdAt: { gte: scope.since } };
             select: {
                 id: true,
                 type: true,
+                entityId: true,
                 title: true,
                 body: true,
                 link: true,
@@ -95,15 +137,32 @@ createdAt: { gte: scope.since } };
 select: { id: true } },
             },
         });
-        return rows.map(({ reads, ...n }) => ({ ...n,
-read: reads.length > 0 }));
+        // Só os que este admin não leu precisam olhar o assunto.
+        const handled = await this.handled(rows.filter(r => r.reads.length === 0));
+        return rows.map(r => ({
+            id: r.id,
+            type: r.type,
+            title: r.title,
+            body: r.body,
+            link: r.link,
+            createdAt: r.createdAt,
+            read: r.reads.length > 0 || handled.has(r.id),
+        }));
     }
 
-    countUnread(scope: NotificationScope): Promise<number> {
-        return this.prisma.notification.count({
+    async countUnread(scope: NotificationScope): Promise<number> {
+        // Não lidos por este admin na janela (poucos: 30 dias de inscrições e
+        // mensagens), menos os de assunto tratado.
+        const unread: NotificationRef[] = await this.prisma.notification.findMany({
             where: { ...this.visible(scope),
 reads: { none: { adminId: scope.adminId } } },
+            select: { id: true,
+type: true,
+entityId: true },
         });
+        if (unread.length === 0) return 0;
+        const handled = await this.handled(unread);
+        return unread.length - handled.size;
     }
 
     async markRead(scope: NotificationScope, ids?: string[]): Promise<number> {
